@@ -204,6 +204,222 @@ export default function LayananKgbView({
     catatan: ''
   });
 
+  // ==========================================
+  // STATE & HANDLER CRUD SK TERAKHIR (DASAR KGB)
+  // ==========================================
+  const [skTerakhirRecords, setSkTerakhirRecords] = useState(() => {
+    try {
+      const saved = localStorage.getItem('klikapeg_sk_terakhir_records');
+      if (saved) return JSON.parse(saved);
+    } catch (e) {
+      console.error('Gagal membaca klikapeg_sk_terakhir_records dari localStorage', e);
+    }
+    return [];
+  });
+
+  const [activeSkId, setActiveSkId] = useState(null);
+  const [showSkModal, setShowSkModal] = useState(false);
+  const [skModalMode, setSkModalMode] = useState('add'); // 'add' | 'edit'
+  const [skFormData, setSkFormData] = useState({
+    id: '',
+    nip: '',
+    pegawaiNama: '',
+    jenisSk: 'Kenaikan Gaji Berkala (KGB)',
+    nomorSk: '',
+    tanggalSk: '',
+    tmtSk: '',
+    pejabatPenetap: 'Ketua Pengadilan Agama Lumajang',
+    gajiPokok: 0,
+    mkgTahun: 0,
+    mkgBulan: 0,
+    keterangan: ''
+  });
+  const [showAllSkModal, setShowAllSkModal] = useState(false);
+
+  // Daftar SK untuk pegawai yang sedang aktif dipilih
+  const currentPegawaiSkList = selectedPegawai
+    ? skTerakhirRecords.filter(r => r.nip === selectedPegawai.nip)
+    : [];
+
+  const activeSk = currentPegawaiSkList.find(s => s.id === activeSkId) || currentPegawaiSkList[0] || null;
+
+  // Inisialisasi default record SK Terakhir untuk pegawai terpilih jika belum pernah disimpan di localStorage
+  useEffect(() => {
+    if (selectedPegawai) {
+      const existing = skTerakhirRecords.filter(r => r.nip === selectedPegawai.nip);
+      if (existing.length === 0) {
+        const baseTh = Math.max(0, Number(selectedPegawai.mkgTahun ?? 2) - 2);
+        const baseBl = Number(selectedPegawai.mkgBulan ?? 0);
+        const autoSalary = getGajiByAturan(activeAturanGajiId, selectedPegawai.golongan, baseTh);
+        const defaultSk = {
+          id: 'SK-INIT-' + selectedPegawai.nip + '-' + Date.now(),
+          nip: selectedPegawai.nip,
+          pegawaiNama: selectedPegawai.nama,
+          jenisSk: 'Kenaikan Gaji Berkala (KGB)',
+          nomorSk: selectedPegawai.noSkTerakhir || 'W13-A8/289/KP.04.1/X/2024',
+          tanggalSk: '25 Oktober 2024',
+          tmtSk: selectedPegawai.tmtKgbTerakhir || '01-11-2024',
+          pejabatPenetap: 'Ketua Pengadilan Agama Lumajang',
+          gajiPokok: autoSalary || 3824500,
+          mkgTahun: baseTh,
+          mkgBulan: baseBl,
+          keterangan: 'SK Terakhir Terdaftar di Sistem'
+        };
+        const updated = [defaultSk, ...skTerakhirRecords];
+        setSkTerakhirRecords(updated);
+        try {
+          localStorage.setItem('klikapeg_sk_terakhir_records', JSON.stringify(updated));
+        } catch (e) { }
+        setActiveSkId(defaultSk.id);
+      } else if (!activeSkId || !existing.some(s => s.id === activeSkId)) {
+        setActiveSkId(existing[0].id);
+      }
+    }
+  }, [selectedPegawai?.nip]);
+
+  // Sinkronisasi form gaji lama saat SK aktif berganti
+  useEffect(() => {
+    if (activeSk && selectedPegawai && !isPppkPegawai(selectedPegawai)) {
+      if (activeSk.gajiPokok) {
+        setGajiLama(activeSk.gajiPokok);
+      }
+    }
+  }, [activeSk?.id]);
+
+  // Handler CRUD SK
+  const handleSelectSkRecord = (skId) => {
+    setActiveSkId(skId);
+    const found = currentPegawaiSkList.find(s => s.id === skId);
+    if (found) {
+      if (found.gajiPokok) setGajiLama(found.gajiPokok);
+    }
+  };
+
+  const handleOpenAddSkModal = () => {
+    if (!selectedPegawai) return;
+    const baseTh = Math.max(0, Number(selectedPegawai.mkgTahun ?? 2) - 2);
+    const autoSalary = getGajiByAturan(activeAturanGajiId, selectedPegawai.golongan, baseTh);
+    setSkModalMode('add');
+    setSkFormData({
+      id: '',
+      nip: selectedPegawai.nip,
+      pegawaiNama: selectedPegawai.nama,
+      jenisSk: 'Kenaikan Gaji Berkala (KGB)',
+      nomorSk: '',
+      tanggalSk: new Date().toLocaleDateString('id-ID', { day: '2-digit', month: 'long', year: 'numeric' }),
+      tmtSk: selectedPegawai.tmtKgbTerakhir || '01-11-2024',
+      pejabatPenetap: 'Ketua Pengadilan Agama Lumajang',
+      gajiPokok: autoSalary || 3824500,
+      mkgTahun: baseTh,
+      mkgBulan: Number(selectedPegawai.mkgBulan || 0),
+      keterangan: ''
+    });
+    setShowSkModal(true);
+  };
+
+  const handleOpenEditSkModal = (skItem) => {
+    if (!skItem) return;
+    setSkModalMode('edit');
+    setSkFormData({
+      id: skItem.id,
+      nip: skItem.nip,
+      pegawaiNama: skItem.pegawaiNama || selectedPegawai?.nama || '',
+      jenisSk: skItem.jenisSk || 'Kenaikan Gaji Berkala (KGB)',
+      nomorSk: skItem.nomorSk || '',
+      tanggalSk: skItem.tanggalSk || '',
+      tmtSk: skItem.tmtSk || '',
+      pejabatPenetap: skItem.pejabatPenetap || 'Ketua Pengadilan Agama Lumajang',
+      gajiPokok: skItem.gajiPokok || 0,
+      mkgTahun: skItem.mkgTahun ?? 0,
+      mkgBulan: skItem.mkgBulan ?? 0,
+      keterangan: skItem.keterangan || ''
+    });
+    setShowSkModal(true);
+  };
+
+  const handleSaveSkForm = (e) => {
+    e.preventDefault();
+    if (!skFormData.nomorSk.trim()) {
+      alert('Nomor SK tidak boleh kosong!');
+      return;
+    }
+    if (!skFormData.tanggalSk.trim()) {
+      alert('Tanggal penetapan SK tidak boleh kosong!');
+      return;
+    }
+    if (!skFormData.tmtSk.trim()) {
+      alert('TMT SK tidak boleh kosong!');
+      return;
+    }
+
+    let updatedList = [];
+    if (skModalMode === 'add') {
+      const newRecord = {
+        ...skFormData,
+        id: 'SK-' + Date.now(),
+        nip: selectedPegawai.nip,
+        pegawaiNama: selectedPegawai.nama,
+        gajiPokok: Number(skFormData.gajiPokok || 0),
+        mkgTahun: Number(skFormData.mkgTahun || 0),
+        mkgBulan: Number(skFormData.mkgBulan || 0)
+      };
+      updatedList = [newRecord, ...skTerakhirRecords];
+      setSkTerakhirRecords(updatedList);
+      setActiveSkId(newRecord.id);
+      setGajiLama(newRecord.gajiPokok);
+      setSuccessToast(`SK Terakhir Nomor ${newRecord.nomorSk} berhasil ditambahkan.`);
+    } else {
+      updatedList = skTerakhirRecords.map(item => {
+        if (item.id === skFormData.id) {
+          return {
+            ...skFormData,
+            gajiPokok: Number(skFormData.gajiPokok || 0),
+            mkgTahun: Number(skFormData.mkgTahun || 0),
+            mkgBulan: Number(skFormData.mkgBulan || 0)
+          };
+        }
+        return item;
+      });
+      setSkTerakhirRecords(updatedList);
+      if (activeSkId === skFormData.id) {
+        setGajiLama(Number(skFormData.gajiPokok || 0));
+      }
+      setSuccessToast(`SK Terakhir Nomor ${skFormData.nomorSk} berhasil diperbarui.`);
+    }
+
+    try {
+      localStorage.setItem('klikapeg_sk_terakhir_records', JSON.stringify(updatedList));
+    } catch (err) {
+      console.error('Gagal menyimpan SK record', err);
+    }
+
+    setShowSkModal(false);
+    setTimeout(() => setSuccessToast(''), 4000);
+  };
+
+  const handleDeleteSk = (skId) => {
+    if (!skId) return;
+    const toDelete = skTerakhirRecords.find(s => s.id === skId);
+    const confirmMsg = `Hapus data SK "${toDelete?.nomorSk || skId}" dari riwayat?`;
+    if (!window.confirm(confirmMsg)) return;
+
+    const updatedList = skTerakhirRecords.filter(s => s.id !== skId);
+    setSkTerakhirRecords(updatedList);
+    try {
+      localStorage.setItem('klikapeg_sk_terakhir_records', JSON.stringify(updatedList));
+    } catch (err) {
+      console.error('Gagal menghapus data SK', err);
+    }
+
+    if (activeSkId === skId) {
+      const remaining = updatedList.filter(s => s.nip === selectedPegawai?.nip);
+      setActiveSkId(remaining[0]?.id || null);
+    }
+
+    setSuccessToast(`Data SK berhasil dihapus.`);
+    setTimeout(() => setSuccessToast(''), 4000);
+  };
+
   // Sinkronisasi pilihan pegawai dari props luar (misal dari Data Pegawai atau Dashboard)
   useEffect(() => {
     if (selectedPegawaiFromProps) {
@@ -278,6 +494,7 @@ export default function LayananKgbView({
     e.preventDefault();
     if (!selectedPegawai || isPppkPegawai(selectedPegawai)) return;
 
+    const currentSk = activeSk;
     const newKgb = {
       id: 'KGB-' + Date.now(),
       nomorSk,
@@ -291,17 +508,41 @@ export default function LayananKgbView({
       tmtBaru,
       tmtBerikutnya: hitungTmtBerikutnya(tmtBaru),
       mkgTahun: Number(mkgTahun),
-      mkgLamaTahun: Math.max(0, Number(mkgTahun) - 2),
+      mkgLamaTahun: currentSk ? Number(currentSk.mkgTahun) : Math.max(0, Number(mkgTahun) - 2),
       mkgBulan: Number(mkgBulan || 0),
-      skLamaNomor: selectedPegawai.noSkTerakhir || 'W13-A8/289/KP.04.1/X/2024',
-      skLamaTanggal: '25 Oktober 2024',
-      skLamaTmt: selectedPegawai.tmtKgbTerakhir || '01 Maret 2025',
+      skLamaNomor: currentSk ? currentSk.nomorSk : (selectedPegawai.noSkTerakhir || 'W13-A8/289/KP.04.1/X/2024'),
+      skLamaTanggal: currentSk ? currentSk.tanggalSk : '25 Oktober 2024',
+      skLamaTmt: currentSk ? currentSk.tmtSk : (selectedPegawai.tmtKgbTerakhir || '01 Maret 2025'),
+      skLamaPejabat: currentSk ? currentSk.pejabatPenetap : 'Ketua Pengadilan Agama Lumajang',
       tanggalSk,
       penandatangan,
       dasarHukumSk: activeAturan.dasarHukumSk,
       aturanGajiId: activeAturanGajiId,
       aturanGajiNama: activeAturan.namaSingkat
     };
+
+    // Otomatis catat SK KGB yang baru diterbitkan ini sebagai riwayat SK berikutnya
+    const newSkHistoryItem = {
+      id: 'SK-' + Date.now(),
+      nip: selectedPegawai.nip,
+      pegawaiNama: selectedPegawai.nama,
+      jenisSk: 'Kenaikan Gaji Berkala (KGB)',
+      nomorSk: newKgb.nomorSk,
+      tanggalSk: newKgb.tanggalSk,
+      tmtSk: newKgb.tmtBaru,
+      pejabatPenetap: newKgb.penandatangan?.includes('S.Ag')
+        ? 'Ketua Pengadilan Agama Lumajang'
+        : 'Wakil Ketua Pengadilan Agama Lumajang',
+      gajiPokok: Number(newKgb.gajiBaru),
+      mkgTahun: Number(newKgb.mkgTahun),
+      mkgBulan: Number(newKgb.mkgBulan || 0),
+      keterangan: `Diterbitkan PA Lumajang (${newKgb.tanggalSk})`
+    };
+    const updatedWithNewKgb = [newSkHistoryItem, ...skTerakhirRecords];
+    setSkTerakhirRecords(updatedWithNewKgb);
+    try {
+      localStorage.setItem('klikapeg_sk_terakhir_records', JSON.stringify(updatedWithNewKgb));
+    } catch (err) { }
 
     onSaveKgb(newKgb);
     setActiveDocForPreview(newKgb);
@@ -820,13 +1061,160 @@ export default function LayananKgbView({
                     {selectedPegawai.jabatan}
                   </p>
                   <p className="text-[10.5px] text-outline pt-1">
-                    SK Terakhir: <strong>{selectedPegawai.noSkTerakhir || 'W13-A8/289/KP.04.1/X/2024'}</strong> (TMT: {selectedPegawai.tmtKgbTerakhir || '01-11-2024'})
+                    SK Terakhir: <strong>{activeSk ? activeSk.nomorSk : (selectedPegawai.noSkTerakhir || 'W13-A8/289/KP.04.1/X/2024')}</strong> (TMT: {activeSk ? activeSk.tmtSk : (selectedPegawai.tmtKgbTerakhir || '01-11-2024')})
                   </p>
                 </div>
               </div>
 
               {/* Formulir Pembaruan & Penerbitan SK KGB Resmi PA Lumajang */}
               <form onSubmit={handleProsesDanTerbitkan} className="space-y-4 text-xs">
+                {/* ========================================================================= */}
+                {/* 1. SECTION CRUD DASAR SK TERAKHIR (SK LAMA YANG MENJADI ACUAN KGB)        */}
+                {/* ========================================================================= */}
+                <div className="p-4 rounded-2xl bg-surface-container-low border border-primary/20 space-y-3.5">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pb-2.5 border-b border-outline-variant/40">
+                    <div className="flex items-center gap-2">
+                      <span className="material-symbols-outlined text-primary text-[22px]">history_edu</span>
+                      <div>
+                        <h4 className="font-display font-bold text-xs text-primary uppercase tracking-wider flex items-center gap-1.5">
+                          <span>Dasar SK Terakhir (Acuan Penetapan KGB)</span>
+                          <span className="px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-primary/10 text-primary border border-primary/20">
+                            CRUD Sistem
+                          </span>
+                        </h4>
+                        <p className="text-[10.5px] text-outline">
+                          SK terakhir tentang gaji / pangkat yang menjadi dasar kenaikan gaji berkala resmi
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 self-start sm:self-center flex-wrap">
+                      <button
+                        type="button"
+                        onClick={handleOpenAddSkModal}
+                        className="px-3 py-1.5 rounded-xl bg-primary text-white text-[11px] font-bold hover:bg-primary-container transition-all flex items-center gap-1 shadow-2xs cursor-pointer"
+                      >
+                        <span className="material-symbols-outlined text-[15px]">add_circle</span>
+                        <span>Tambah SK Baru</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowAllSkModal(true)}
+                        className="px-2.5 py-1.5 rounded-xl border border-outline-variant bg-white text-primary text-[11px] font-bold hover:bg-surface-container transition-all flex items-center gap-1 shadow-2xs cursor-pointer"
+                      >
+                        <span className="material-symbols-outlined text-[15px]">folder_managed</span>
+                        <span>Riwayat SK ({currentPegawaiSkList.length})</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Konten Pemilihan & Tampilan Detail SK Terpilih */}
+                  {currentPegawaiSkList.length > 0 ? (
+                    <div className="space-y-3">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <label className="text-[11px] font-bold text-primary flex items-center gap-1">
+                          <span>Pilih SK Terakhir yang Digunakan:</span>
+                          <span className="text-[10px] text-outline font-normal">({currentPegawaiSkList.length} SK terdaftar)</span>
+                        </label>
+                        <div className="flex items-center gap-1.5 flex-1 max-w-lg">
+                          <select
+                            value={activeSkId || ''}
+                            onChange={(e) => handleSelectSkRecord(e.target.value)}
+                            className="w-full px-3 py-2 rounded-xl border border-outline-variant bg-white text-primary font-mono text-xs font-semibold focus:ring-2 focus:ring-primary focus:outline-none"
+                          >
+                            {currentPegawaiSkList.map((sk) => (
+                              <option key={sk.id} value={sk.id}>
+                                [{sk.jenisSk || 'KGB'}] {sk.nomorSk} — TMT: {sk.tmtSk} ({formatRupiah(sk.gajiPokok)})
+                              </option>
+                            ))}
+                          </select>
+
+                          {activeSk && (
+                            <div className="flex items-center gap-1 flex-shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => handleOpenEditSkModal(activeSk)}
+                                title="Ubah data SK ini"
+                                className="p-2 rounded-xl border border-outline-variant bg-white text-primary hover:bg-primary/5 hover:border-primary transition-colors flex items-center justify-center cursor-pointer shadow-2xs"
+                              >
+                                <span className="material-symbols-outlined text-[17px]">edit</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteSk(activeSk.id)}
+                                title="Hapus SK ini dari riwayat"
+                                className="p-2 rounded-xl border border-red-200 bg-red-50 text-red-600 hover:bg-red-100 transition-colors flex items-center justify-center cursor-pointer shadow-2xs"
+                              >
+                                <span className="material-symbols-outlined text-[17px]">delete</span>
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Kartu Ringkasan Data SK Terpilih */}
+                      {activeSk && (
+                        <div className="p-3.5 rounded-xl bg-white border border-outline-variant/70 shadow-2xs space-y-2">
+                          <div className="flex items-center justify-between border-b border-outline-variant/30 pb-2">
+                            <div className="flex items-center gap-2">
+                              <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
+                                {activeSk.jenisSk || 'KGB Terakhir'}
+                              </span>
+                              <span className="font-mono font-bold text-xs text-primary">{activeSk.nomorSk}</span>
+                            </div>
+                            <span className="text-[10px] text-emerald-800 font-bold bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 flex items-center gap-1">
+                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-600"></span>
+                              SK Acuan Aktif
+                            </span>
+                          </div>
+
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-[11px] pt-0.5">
+                            <div>
+                              <span className="text-outline block text-[9.5px]">Tanggal SK:</span>
+                              <span className="font-mono font-semibold text-primary">{activeSk.tanggalSk || '-'}</span>
+                            </div>
+                            <div>
+                              <span className="text-outline block text-[9.5px]">TMT Gaji Lama:</span>
+                              <span className="font-mono font-bold text-primary">{activeSk.tmtSk || '-'}</span>
+                            </div>
+                            <div>
+                              <span className="text-outline block text-[9.5px]">Gaji Pokok Lama:</span>
+                              <span className="font-mono font-extrabold text-emerald-800">{formatRupiah(activeSk.gajiPokok)}</span>
+                            </div>
+                            <div>
+                              <span className="text-outline block text-[9.5px]">Masa Kerja Lama:</span>
+                              <span className="font-semibold text-on-surface">{activeSk.mkgTahun ?? 0} Th {activeSk.mkgBulan ?? 0} Bln</span>
+                            </div>
+                          </div>
+
+                          <div className="pt-1.5 border-t border-outline-variant/20 flex items-center justify-between text-[10.5px]">
+                            <div className="truncate">
+                              <span className="text-outline">Pejabat Penetap: </span>
+                              <span className="font-medium text-primary">{activeSk.pejabatPenetap || 'Ketua Pengadilan Agama Lumajang'}</span>
+                            </div>
+                            {activeSk.keterangan && (
+                              <span className="text-outline italic text-[10px] flex-shrink-0 ml-2">
+                                Ket: {activeSk.keterangan}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-center space-y-2">
+                      <p className="font-medium text-xs">Belum ada data SK Terakhir untuk pegawai ini.</p>
+                      <button
+                        type="button"
+                        onClick={handleOpenAddSkModal}
+                        className="px-3.5 py-1.5 rounded-lg bg-primary text-white text-xs font-bold shadow-xs cursor-pointer"
+                      >
+                        + Tambah Data SK Terakhir
+                      </button>
+                    </div>
+                  )}
+                </div>
+
                 {/* Nomor Surat KGB (Input Manual) */}
                 <div>
                   <label className="block font-bold text-primary uppercase tracking-wider text-[11px] mb-1.5">
@@ -972,6 +1360,7 @@ export default function LayananKgbView({
                   <button
                     type="button"
                     onClick={() => {
+                      const currentSk = activeSk;
                       const tempKgb = {
                         id: 'PREVIEW-' + Date.now(),
                         nomorSk,
@@ -985,11 +1374,12 @@ export default function LayananKgbView({
                         tmtBaru,
                         tmtBerikutnya: hitungTmtBerikutnya(tmtBaru),
                         mkgTahun: Number(mkgTahun),
-                        mkgLamaTahun: Math.max(0, Number(mkgTahun) - 2),
+                        mkgLamaTahun: currentSk ? Number(currentSk.mkgTahun) : Math.max(0, Number(mkgTahun) - 2),
                         mkgBulan: Number(mkgBulan || 0),
-                        skLamaNomor: selectedPegawai.noSkTerakhir || 'W13-A8/289/KP.04.1/X/2024',
-                        skLamaTanggal: '25 Oktober 2024',
-                        skLamaTmt: selectedPegawai.tmtKgbTerakhir || '01 Maret 2025',
+                        skLamaNomor: currentSk ? currentSk.nomorSk : (selectedPegawai.noSkTerakhir || 'W13-A8/289/KP.04.1/X/2024'),
+                        skLamaTanggal: currentSk ? currentSk.tanggalSk : '25 Oktober 2024',
+                        skLamaTmt: currentSk ? currentSk.tmtSk : (selectedPegawai.tmtKgbTerakhir || '01 Maret 2025'),
+                        skLamaPejabat: currentSk ? currentSk.pejabatPenetap : 'Ketua Pengadilan Agama Lumajang',
                         tanggalSk,
                         penandatangan,
                         dasarHukumSk: activeAturan.dasarHukumSk,
@@ -1503,6 +1893,341 @@ export default function LayananKgbView({
       )}
 
       {/* ========================================================================= */}
+      {/* MODAL FORM TAMBAH / EDIT SK TERAKHIR (CRUD)                              */}
+      {/* ========================================================================= */}
+      {showSkModal && (
+        <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs p-4 flex justify-center items-center animate-fadeIn">
+          <div className="bg-surface-container-lowest text-on-surface rounded-3xl max-w-lg w-full p-6 shadow-2xl border border-outline-variant/80 relative my-6">
+            <div className="flex items-center justify-between pb-3.5 border-b border-outline-variant/50">
+              <div>
+                <h3 className="font-display font-bold text-base text-primary flex items-center gap-2">
+                  <span className="material-symbols-outlined text-amber-600">
+                    {skModalMode === 'add' ? 'note_add' : 'edit_document'}
+                  </span>
+                  <span>{skModalMode === 'add' ? 'Tambah Data SK Terakhir' : 'Ubah Data SK Terakhir'}</span>
+                </h3>
+                <p className="text-xs text-outline mt-0.5">
+                  Pegawai: <strong>{selectedPegawai?.nama}</strong> (NIP. {selectedPegawai?.nip})
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowSkModal(false)}
+                className="p-1.5 rounded-xl text-outline hover:text-primary hover:bg-surface-container transition-colors cursor-pointer"
+              >
+                <span className="material-symbols-outlined text-[20px]">close</span>
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveSkForm} className="space-y-4 pt-4 text-xs">
+              <div>
+                <label className="block font-bold text-primary uppercase tracking-wider text-[11px] mb-1">
+                  Jenis Surat Keputusan
+                </label>
+                <select
+                  value={skFormData.jenisSk}
+                  onChange={(e) => setSkFormData({ ...skFormData, jenisSk: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-outline-variant bg-surface-container-low text-primary text-xs font-semibold focus:ring-2 focus:ring-primary focus:outline-none"
+                >
+                  <option value="Kenaikan Gaji Berkala (KGB)">Kenaikan Gaji Berkala (KGB)</option>
+                  <option value="Kenaikan Pangkat (KP)">Kenaikan Pangkat (KP)</option>
+                  <option value="Pengangkatan CPNS">Pengangkatan CPNS</option>
+                  <option value="Pengangkatan PNS">Pengangkatan PNS</option>
+                  <option value="Penyesuaian Masa Kerja / Ijazah">Penyesuaian Masa Kerja / Ijazah</option>
+                  <option value="Lainnya">Lainnya</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block font-bold text-primary uppercase tracking-wider text-[11px] mb-1">
+                  Nomor Surat Keputusan (SK) <span className="text-red-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={skFormData.nomorSk}
+                  onChange={(e) => setSkFormData({ ...skFormData, nomorSk: e.target.value })}
+                  placeholder="Contoh: W13-A8/289/KP.04.1/X/2024"
+                  className="w-full px-3 py-2 rounded-xl border border-outline-variant bg-surface-container-low font-mono font-bold text-primary text-xs focus:ring-2 focus:ring-primary focus:outline-none"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-primary uppercase tracking-wider text-[11px] mb-1">
+                    Tanggal Penetapan SK <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={skFormData.tanggalSk}
+                    onChange={(e) => setSkFormData({ ...skFormData, tanggalSk: e.target.value })}
+                    placeholder="Contoh: 25 Oktober 2024 atau 25-10-2024"
+                    className="w-full px-3 py-2 rounded-xl border border-outline-variant bg-surface-container-low font-mono text-primary text-xs focus:ring-2 focus:ring-primary focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-bold text-primary uppercase tracking-wider text-[11px] mb-1">
+                    TMT Berlakunya SK <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={skFormData.tmtSk}
+                    onChange={(e) => setSkFormData({ ...skFormData, tmtSk: e.target.value })}
+                    placeholder="Contoh: 01-11-2024"
+                    className="w-full px-3 py-2 rounded-xl border border-outline-variant bg-surface-container-low font-mono font-bold text-primary text-xs focus:ring-2 focus:ring-primary focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-bold text-primary uppercase tracking-wider text-[11px] mb-1">
+                  Pejabat yang Menetapkan <span className="text-red-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={skFormData.pejabatPenetap}
+                  onChange={(e) => setSkFormData({ ...skFormData, pejabatPenetap: e.target.value })}
+                  placeholder="Contoh: Ketua Pengadilan Agama Lumajang"
+                  className="w-full px-3 py-2 rounded-xl border border-outline-variant bg-surface-container-low text-primary text-xs focus:ring-2 focus:ring-primary focus:outline-none"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block font-bold text-primary uppercase tracking-wider text-[11px]">
+                      Gaji Pokok pada SK (Rp)
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (selectedPegawai) {
+                          const autoGaji = getGajiByAturan(activeAturanGajiId, selectedPegawai.golongan, Number(skFormData.mkgTahun || 0));
+                          setSkFormData(prev => ({ ...prev, gajiPokok: autoGaji }));
+                        }
+                      }}
+                      className="text-[10px] text-primary font-bold hover:underline cursor-pointer"
+                    >
+                      Hitung Otomatis
+                    </button>
+                  </div>
+                  <div className="relative">
+                    <span className="absolute left-3 top-2 text-outline font-bold">Rp</span>
+                    <input
+                      type="number"
+                      value={skFormData.gajiPokok}
+                      onChange={(e) => setSkFormData({ ...skFormData, gajiPokok: e.target.value })}
+                      className="w-full pl-9 pr-3 py-2 rounded-xl border border-outline-variant bg-surface-container-low font-mono font-bold text-primary text-xs focus:ring-2 focus:ring-primary focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block font-bold text-primary uppercase tracking-wider text-[11px] mb-1">
+                    Masa Kerja Golongan (MKG)
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="number"
+                      value={skFormData.mkgTahun}
+                      onChange={(e) => setSkFormData({ ...skFormData, mkgTahun: e.target.value })}
+                      className="w-20 px-3 py-2 rounded-xl border border-outline-variant bg-surface-container-low font-bold text-primary text-xs focus:ring-2 focus:ring-primary focus:outline-none"
+                    />
+                    <span className="text-outline font-semibold">Th</span>
+                    <input
+                      type="number"
+                      value={skFormData.mkgBulan}
+                      onChange={(e) => setSkFormData({ ...skFormData, mkgBulan: e.target.value })}
+                      className="w-16 px-3 py-2 rounded-xl border border-outline-variant bg-surface-container-low font-bold text-primary text-xs focus:ring-2 focus:ring-primary focus:outline-none"
+                    />
+                    <span className="text-outline font-semibold">Bln</span>
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-bold text-primary uppercase tracking-wider text-[11px] mb-1">
+                  Keterangan / Catatan Tambahan (Opsional)
+                </label>
+                <input
+                  type="text"
+                  value={skFormData.keterangan || ''}
+                  onChange={(e) => setSkFormData({ ...skFormData, keterangan: e.target.value })}
+                  placeholder="Contoh: SK Kenaikan Pangkat Golongan III/d"
+                  className="w-full px-3 py-2 rounded-xl border border-outline-variant bg-surface-container-low text-primary text-xs focus:ring-2 focus:ring-primary focus:outline-none"
+                />
+              </div>
+
+              <div className="pt-3 border-t border-outline-variant/40 flex items-center justify-end gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setShowSkModal(false)}
+                  className="px-4 py-2 rounded-xl border border-outline-variant text-xs font-semibold text-outline hover:bg-surface-container transition-colors cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2 rounded-xl bg-primary text-white text-xs font-bold hover:bg-primary-container transition-all shadow-md flex items-center gap-1.5 cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-[16px]">save</span>
+                  <span>{skModalMode === 'add' ? 'Simpan SK Baru' : 'Perbarui Data SK'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* MODAL KELOLA SEMUA RIWAYAT SK PEGAWAI (CRUD LIST)                         */}
+      {/* ========================================================================= */}
+      {showAllSkModal && (
+        <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs p-4 flex justify-center items-center animate-fadeIn">
+          <div className="bg-surface-container-lowest text-on-surface rounded-3xl max-w-3xl w-full p-6 shadow-2xl border border-outline-variant/80 relative my-6">
+            <div className="flex items-center justify-between pb-3.5 border-b border-outline-variant/50">
+              <div>
+                <h3 className="font-display font-bold text-base text-primary flex items-center gap-2">
+                  <span className="material-symbols-outlined text-primary">folder_managed</span>
+                  <span>Riwayat Lengkap SK Terakhir Pegawai</span>
+                </h3>
+                <p className="text-xs text-outline mt-0.5">
+                  Daftar seluruh SK riwayat untuk <strong>{selectedPegawai?.nama}</strong> (NIP. {selectedPegawai?.nip})
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleOpenAddSkModal();
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-primary text-white text-xs font-bold flex items-center gap-1 shadow-2xs hover:bg-primary-container transition-all cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-[16px]">add</span>
+                  <span>Tambah SK</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowAllSkModal(false)}
+                  className="p-1.5 rounded-xl text-outline hover:text-primary hover:bg-surface-container transition-colors cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-[20px]">close</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="pt-4 space-y-4">
+              {currentPegawaiSkList.length === 0 ? (
+                <div className="py-8 text-center text-outline text-xs">
+                  Belum ada data riwayat SK untuk pegawai ini.
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-surface-container text-primary font-display font-bold uppercase tracking-wider text-[10.5px] border-b border-outline-variant/60">
+                      <tr>
+                        <th className="py-2.5 px-3">Jenis SK</th>
+                        <th className="py-2.5 px-3">Nomor SK</th>
+                        <th className="py-2.5 px-3">Tanggal / TMT</th>
+                        <th className="py-2.5 px-3">Gaji Pokok</th>
+                        <th className="py-2.5 px-3">MKG</th>
+                        <th className="py-2.5 px-3 text-center">Status Acuan</th>
+                        <th className="py-2.5 px-3 text-right">Aksi</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-outline-variant/40">
+                      {currentPegawaiSkList.map((sk) => {
+                        const isCurrentActive = sk.id === activeSk?.id;
+                        return (
+                          <tr key={sk.id} className={`hover:bg-primary/5 transition-colors ${isCurrentActive ? 'bg-primary/5 font-semibold' : ''}`}>
+                            <td className="py-2.5 px-3">
+                              <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
+                                {sk.jenisSk || 'KGB'}
+                              </span>
+                            </td>
+                            <td className="py-2.5 px-3 font-mono font-bold text-primary">
+                              {sk.nomorSk}
+                            </td>
+                            <td className="py-2.5 px-3">
+                              <div>{sk.tanggalSk}</div>
+                              <div className="text-[10px] text-outline font-mono">TMT: {sk.tmtSk}</div>
+                            </td>
+                            <td className="py-2.5 px-3 font-mono text-emerald-800 font-bold">
+                              {formatRupiah(sk.gajiPokok)}
+                            </td>
+                            <td className="py-2.5 px-3">
+                              {sk.mkgTahun ?? 0} Th {sk.mkgBulan ?? 0} Bln
+                            </td>
+                            <td className="py-2.5 px-3 text-center">
+                              {isCurrentActive ? (
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300 inline-flex items-center gap-1">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-600"></span>
+                                  Digunakan
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    handleSelectSkRecord(sk.id);
+                                    setShowAllSkModal(false);
+                                  }}
+                                  className="px-2 py-0.5 rounded-full text-[10px] font-medium border border-outline-variant hover:border-primary text-outline hover:text-primary transition-all cursor-pointer"
+                                >
+                                  Pilih Acuan
+                                </button>
+                              )}
+                            </td>
+                            <td className="py-2.5 px-3 text-right">
+                              <div className="flex items-center justify-end gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    handleOpenEditSkModal(sk);
+                                  }}
+                                  className="p-1 rounded-lg text-primary hover:bg-primary/10 transition-colors cursor-pointer"
+                                  title="Edit SK"
+                                >
+                                  <span className="material-symbols-outlined text-[16px]">edit</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    handleDeleteSk(sk.id);
+                                  }}
+                                  className="p-1 rounded-lg text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
+                                  title="Hapus SK"
+                                >
+                                  <span className="material-symbols-outlined text-[16px]">delete</span>
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              <div className="pt-3 border-t border-outline-variant/40 flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setShowAllSkModal(false)}
+                  className="px-4 py-2 rounded-xl bg-[#1B2A4A] text-white text-xs font-bold hover:bg-primary-container transition-all cursor-pointer"
+                >
+                  Tutup
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
       {/* MODAL PRATINJAU DOKUMEN RESMI KGB PNS SESUAI SURAT EDARAN MAHKAMAH AGUNG  */}
       {/* ========================================================================= */}
       {showPreviewModal && activeDocForPreview && (
@@ -1647,7 +2372,7 @@ export default function LayananKgbView({
                       <tr>
                         <td className="w-52 whitespace-nowrap align-top">a. Oleh Pejabat</td>
                         <td className="w-3 align-top">:</td>
-                        <td className="align-top">Ketua Pengadilan Agama Lumajang</td>
+                        <td className="align-top">{activeDocForPreview.skLamaPejabat || 'Ketua Pengadilan Agama Lumajang'}</td>
                       </tr>
                       <tr>
                         <td className="align-top whitespace-nowrap">b. Tanggal / Nomor</td>
