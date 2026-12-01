@@ -89,9 +89,9 @@ export default function DashboardView({
           </div>
         </div>
 
-        {/* Card 2: Master Data KGB KlikCuti */}
+        {/* Card 2: Master Data KGB */}
         <div
-          onClick={() => onNavigate('kgb')}
+          onClick={() => onNavigate('master-kgb')}
           className="p-5 rounded-2xl bg-surface-container-lowest border border-secondary-container/60 shadow-sm hover:shadow-md transition-all cursor-pointer group relative overflow-hidden"
         >
           <div className="absolute top-0 right-0 w-2 h-full bg-[#E1AD01]"></div>

@@ -5,6 +5,7 @@ import LoginView from './views/LoginView';
 import DashboardView from './views/DashboardView';
 import DataPegawaiView from './views/DataPegawaiView';
 import LayananKgbView from './views/LayananKgbView';
+import MasterKgbView from './views/MasterKgbView';
 import SuratTugasView from './views/SuratTugasView';
 import SpdView from './views/SpdView';
 import PengaturanAkunView from './views/PengaturanAkunView';
@@ -364,6 +365,15 @@ export default function App() {
               onNavigate={setActivePage}
               onSync={handleSyncKlikCuti}
               syncStatus={syncStatus}
+            />
+          )}
+
+          {activePage === 'master-kgb' && (
+            <MasterKgbView
+              pegawaiList={pegawaiList}
+              onRefreshData={() => loadDataFromKlikCuti(true)}
+              onSelectPegawaiForKgb={handleSelectPegawaiForKgb}
+              onNavigate={setActivePage}
             />
           )}
 

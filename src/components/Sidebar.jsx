@@ -12,6 +12,7 @@ export default function Sidebar({
   const navItems = [
     { id: 'dashboard', label: 'Beranda', icon: 'dashboard' },
     { id: 'pegawai', label: 'Data Pegawai', icon: 'group' },
+    { id: 'master-kgb', label: 'Master Data KGB', icon: 'dataset' },
     { id: 'kgb', label: 'Layanan KGB', icon: 'payments' },
     { id: 'dasar-gaji', label: 'Dasar Gaji', icon: 'account_balance_wallet' },
     { id: 'surat-tugas', label: 'Surat Tugas', icon: 'assignment' },

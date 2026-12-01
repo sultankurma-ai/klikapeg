@@ -277,3 +277,338 @@ export async function fetchMasterKgbFromKlikCuti() {
   }
 }
 
+// ============================================================================
+// MODUL CRUD MASTER DATA KGB (DIPINDAHKAN DARI KLIKCUTI KE KLIKAPEG)
+// Sinkron dengan tabel "master_kgb" di Supabase (Format Standar DD-MM-YYYY)
+// ============================================================================
+const MASTER_KGB_RAW_KEY = 'klikapeg_master_kgb_raw';
+
+export function cleanNipKgb(val) {
+  if (val === undefined || val === null || val === '') return '';
+  return String(val)
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .replace(/\s+/g, '')
+    .replace(/^'+/, '')
+    .replace(/[^a-zA-Z0-9]/g, '')
+    .trim();
+}
+
+export function parseKgbDateObj(val) {
+  if (!val) return null;
+  if (val instanceof Date) return isNaN(val.getTime()) ? null : val;
+  const str = String(val).trim();
+  const dmyMatch = str.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})/);
+  if (dmyMatch) {
+    const day = parseInt(dmyMatch[1], 10);
+    const month = parseInt(dmyMatch[2], 10) - 1;
+    const year = parseInt(dmyMatch[3], 10);
+    const d = new Date(year, month, day);
+    return isNaN(d.getTime()) ? null : d;
+  }
+  const ymdMatch = str.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+  if (ymdMatch) {
+    const year = parseInt(ymdMatch[1], 10);
+    const month = parseInt(ymdMatch[2], 10) - 1;
+    const day = parseInt(ymdMatch[3], 10);
+    const d = new Date(year, month, day);
+    return isNaN(d.getTime()) ? null : d;
+  }
+  const d = new Date(str);
+  return isNaN(d.getTime()) ? null : d;
+}
+
+export function formatStrDateDdMmYyyy(d) {
+  if (!d || d === '-') return '-';
+  if (typeof d === 'string') {
+    const trimmed = d.trim();
+    const dmy = trimmed.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
+    if (dmy) {
+      return `${dmy[1].padStart(2, '0')}-${dmy[2].padStart(2, '0')}-${dmy[3]}`;
+    }
+  }
+  const parsed = parseKgbDateObj(d);
+  if (!parsed) return String(d).trim() || '-';
+  const day = String(parsed.getDate()).padStart(2, '0');
+  const month = String(parsed.getMonth() + 1).padStart(2, '0');
+  const year = parsed.getFullYear();
+  return `${day}-${month}-${year}`;
+}
+
+export function hitungKgbBerikutnya(tglKgbTerakhir) {
+  if (!tglKgbTerakhir || tglKgbTerakhir === '-') return null;
+  const str = String(tglKgbTerakhir).trim();
+
+  const dmyMatch = str.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
+  if (dmyMatch) {
+    let day = parseInt(dmyMatch[1], 10);
+    const month = parseInt(dmyMatch[2], 10);
+    const year = parseInt(dmyMatch[3], 10);
+    const nextYear = year + 2;
+
+    if (day === 29 && month === 2) {
+      const isLeap = (nextYear % 4 === 0 && nextYear % 100 !== 0) || (nextYear % 400 === 0);
+      if (!isLeap) day = 28;
+    }
+
+    return `${String(day).padStart(2, '0')}-${String(month).padStart(2, '0')}-${nextYear}`;
+  }
+
+  const ymdMatch = str.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
+  if (ymdMatch) {
+    const year = parseInt(ymdMatch[1], 10);
+    const month = parseInt(ymdMatch[2], 10);
+    let day = parseInt(ymdMatch[3], 10);
+    const nextYear = year + 2;
+
+    if (day === 29 && month === 2) {
+      const isLeap = (nextYear % 4 === 0 && nextYear % 100 !== 0) || (nextYear % 400 === 0);
+      if (!isLeap) day = 28;
+    }
+
+    return `${String(day).padStart(2, '0')}-${String(month).padStart(2, '0')}-${nextYear}`;
+  }
+
+  const d = parseKgbDateObj(tglKgbTerakhir);
+  if (!d) return null;
+
+  const targetYear = d.getFullYear() + 2;
+  const month = d.getMonth();
+  let day = d.getDate();
+  if (day === 29 && month === 1) {
+    const isLeap = (targetYear % 4 === 0 && targetYear % 100 !== 0) || (targetYear % 400 === 0);
+    if (!isLeap) day = 28;
+  }
+
+  return `${String(day).padStart(2, '0')}-${String(month + 1).padStart(2, '0')}-${targetYear}`;
+}
+
+export function hitungStatusKgbDetail(tglKgbBerikutnya) {
+  const target = parseKgbDateObj(tglKgbBerikutnya);
+  if (!target) {
+    return {
+      status: 'unknown',
+      label: 'Belum Ada Data',
+      sisaHari: 0,
+      color: 'gray',
+      badgeClass: 'bg-gray-100 text-gray-700 border-gray-300'
+    };
+  }
+
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  target.setHours(0, 0, 0, 0);
+
+  const diffDays = Math.ceil((target.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
+
+  if (diffDays <= 0) {
+    return {
+      status: 'jatuh_tempo',
+      label: 'Jatuh Tempo (Waktunya KGB)',
+      sisaHari: diffDays,
+      color: 'red',
+      badgeClass: 'bg-red-100 text-red-800 border-red-300'
+    };
+  } else if (diffDays <= 90) {
+    return {
+      status: 'segera',
+      label: `Segera (${diffDays} hari lagi)`,
+      sisaHari: diffDays,
+      color: 'amber',
+      badgeClass: 'bg-amber-100 text-amber-900 border-amber-300'
+    };
+  } else {
+    return {
+      status: 'belum_waktunya',
+      label: `Terjadwal (${diffDays} hari lagi)`,
+      sisaHari: diffDays,
+      color: 'emerald',
+      badgeClass: 'bg-emerald-100 text-emerald-800 border-emerald-300'
+    };
+  }
+}
+
+function getFallbackMasterKgbFromInitial() {
+  return initialPegawai.map(p => ({
+    nip: cleanNipKgb(p.nip),
+    nama_pegawai: p.nama,
+    jabatan: p.jabatan,
+    golongan: p.golongan || '-',
+    tgl_kgb_terakhir: formatStrDateDdMmYyyy(p.tmtKgbTerakhir),
+    tgl_kgb_berikutnya: formatStrDateDdMmYyyy(p.tmtKgbBerikutnya),
+    no_sk_terakhir: p.noSkTerakhir || '-',
+    keterangan: p.keteranganKgb || 'KGB 2 Tahun Sekali'
+  }));
+}
+
+export async function getMasterKgbList(forceFresh = false) {
+  let rawList = [];
+  let source = 'supabase';
+
+  if (forceFresh) {
+    try {
+      localStorage.removeItem(MASTER_KGB_RAW_KEY);
+    } catch (e) { }
+  }
+
+  try {
+    const data = await fetchSupabaseRest(
+      KLIKCUTI_CONFIG,
+      'master_kgb?select=*&order=nama_pegawai.asc',
+      { timeoutMs: 10000 }
+    );
+    if (Array.isArray(data) && data.length > 0) {
+      rawList = data;
+      try {
+        localStorage.setItem(MASTER_KGB_RAW_KEY, JSON.stringify(rawList));
+      } catch (e) { }
+    } else {
+      throw new Error('Data master_kgb kosong');
+    }
+  } catch (err) {
+    source = 'local';
+    try {
+      const cached = localStorage.getItem(MASTER_KGB_RAW_KEY);
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          rawList = parsed;
+        }
+      }
+    } catch (e) { }
+    if (rawList.length === 0) {
+      rawList = getFallbackMasterKgbFromInitial();
+    }
+  }
+
+  const enriched = rawList.map(item => {
+    const tglTerakhir = formatStrDateDdMmYyyy(item.tgl_kgb_terakhir);
+    const nextDate = hitungKgbBerikutnya(tglTerakhir) || (item.tgl_kgb_berikutnya ? formatStrDateDdMmYyyy(item.tgl_kgb_berikutnya) : '-');
+    const status_kgb = hitungStatusKgbDetail(nextDate);
+    return {
+      ...item,
+      nip: cleanNipKgb(item.nip),
+      tgl_kgb_terakhir: tglTerakhir,
+      tgl_kgb_berikutnya: nextDate,
+      no_sk_terakhir: item.no_sk_terakhir || '-',
+      keterangan: item.keterangan || '-',
+      status_kgb
+    };
+  });
+
+  return { data: enriched, source };
+}
+
+export async function saveMasterKgbItem(data) {
+  const tglTerakhirIndo = formatStrDateDdMmYyyy(data.tgl_kgb_terakhir);
+  const tglBerikutnyaIndo = data.tgl_kgb_berikutnya && data.tgl_kgb_berikutnya !== '-'
+    ? formatStrDateDdMmYyyy(data.tgl_kgb_berikutnya)
+    : (hitungKgbBerikutnya(tglTerakhirIndo) || '-');
+
+  const item = {
+    nip: cleanNipKgb(data.nip),
+    nama_pegawai: (data.nama_pegawai || '').trim() || '-',
+    jabatan: (data.jabatan || '').trim() || 'Pegawai',
+    golongan: (data.golongan || '').trim() || '-',
+    tgl_kgb_terakhir: tglTerakhirIndo,
+    tgl_kgb_berikutnya: tglBerikutnyaIndo,
+    no_sk_terakhir: (data.no_sk_terakhir || '').trim() || '-',
+    keterangan: (data.keterangan || '').trim() || 'KGB 2 Tahun Sekali',
+    updated_at: new Date().toISOString()
+  };
+
+  let savedToSupabase = false;
+  let sbErrorMsg = '';
+
+  try {
+    await fetchSupabaseRest(KLIKCUTI_CONFIG, 'master_kgb?on_conflict=nip', {
+      method: 'POST',
+      headers: {
+        'Prefer': 'resolution=merge-duplicates,return=representation'
+      },
+      body: JSON.stringify(item),
+      timeoutMs: 10000
+    });
+    savedToSupabase = true;
+  } catch (err) {
+    if (err.message && err.message.includes('tgl_kgb_berikutnya')) {
+      try {
+        const fallbackItem = { ...item };
+        delete fallbackItem.tgl_kgb_berikutnya;
+        await fetchSupabaseRest(KLIKCUTI_CONFIG, 'master_kgb?on_conflict=nip', {
+          method: 'POST',
+          headers: {
+            'Prefer': 'resolution=merge-duplicates,return=representation'
+          },
+          body: JSON.stringify(fallbackItem),
+          timeoutMs: 10000
+        });
+        savedToSupabase = true;
+      } catch (err2) {
+        sbErrorMsg = err2.message;
+      }
+    } else {
+      sbErrorMsg = err.message;
+    }
+  }
+
+  // Update cache lokal agar langsung sinkron
+  try {
+    const cached = localStorage.getItem(MASTER_KGB_RAW_KEY);
+    const list = cached ? JSON.parse(cached) : getFallbackMasterKgbFromInitial();
+    const idx = list.findIndex(r => cleanNipKgb(r.nip) === item.nip);
+    if (idx >= 0) {
+      list[idx] = { ...list[idx], ...item };
+    } else {
+      list.unshift(item);
+    }
+    localStorage.setItem(MASTER_KGB_RAW_KEY, JSON.stringify(list));
+    localStorage.removeItem(STORAGE_KEY);
+  } catch (e) { }
+
+  return {
+    success: true,
+    savedToSupabase,
+    message: savedToSupabase
+      ? `Data KGB ${item.nama_pegawai} berhasil disimpan ke Supabase Cloud!`
+      : `Data KGB ${item.nama_pegawai} disimpan ke penyimpanan lokal (${sbErrorMsg || 'mode offline'}).`,
+    item
+  };
+}
+
+export async function deleteMasterKgbItem(nip) {
+  const clean = cleanNipKgb(nip);
+  if (!clean) {
+    return { success: false, message: 'NIP tidak valid.' };
+  }
+
+  let deletedFromSupabase = false;
+  let sbErrorMsg = '';
+
+  try {
+    await fetchSupabaseRest(KLIKCUTI_CONFIG, `master_kgb?nip=eq.${encodeURIComponent(clean)}`, {
+      method: 'DELETE',
+      timeoutMs: 10000
+    });
+    deletedFromSupabase = true;
+  } catch (err) {
+    sbErrorMsg = err.message;
+  }
+
+  try {
+    const cached = localStorage.getItem(MASTER_KGB_RAW_KEY);
+    const list = cached ? JSON.parse(cached) : getFallbackMasterKgbFromInitial();
+    const filtered = list.filter(r => cleanNipKgb(r.nip) !== clean);
+    localStorage.setItem(MASTER_KGB_RAW_KEY, JSON.stringify(filtered));
+    localStorage.removeItem(STORAGE_KEY);
+  } catch (e) { }
+
+  return {
+    success: true,
+    deletedFromSupabase,
+    message: deletedFromSupabase
+      ? 'Data Master KGB berhasil dihapus dari Supabase Cloud!'
+      : `Data dihapus dari penyimpanan lokal (${sbErrorMsg || 'mode offline'}).`
+  };
+}
+
+

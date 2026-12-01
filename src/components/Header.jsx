@@ -12,6 +12,7 @@ export default function Header({
   const pageTitles = {
     'dashboard': { title: 'Beranda Kepegawaian', subtitle: 'Otomatisasi Administrasi Pegawai' },
     'pegawai': { title: 'Data Pegawai', subtitle: 'Pangkalan Data Aparatur Terintegrasi KlikCuti' },
+    'master-kgb': { title: 'Master Data KGB (PNS & PPPK)', subtitle: 'Pengelolaan Basis Data Jadwal & SK Terakhir KGB PA Lumajang' },
     'kgb': { title: 'Layanan Kenaikan Gaji Berkala (KGB)', subtitle: 'PNS (Diterbitkan PA Lumajang) & PPPK (Kontrol Mahkamah Agung RI)' },
     'dasar-gaji': { title: 'Dasar Gaji & Aturan Penggajian ASN', subtitle: 'Tabel Acuan Gaji Pokok Resmi ASN (PP No. 5/2024 & Perpres No. 11/2024)' },
     'surat-tugas': { title: 'Surat Tugas Kedinasan', subtitle: 'Formulir Penugasan & Penomoran Resmi PA Lumajang' },
