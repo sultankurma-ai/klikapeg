@@ -157,10 +157,18 @@ export async function fetchPegawaiFromKlikCuti(forceFresh = false) {
       console.warn('Gagal memuat tabel masa_kerja KlikCuti:', e);
     }
 
-    // 4. Map seluruh 35 data resmi master_kgb ke struktur pegawai KlikApeg
+    // 4. Ambil data ekstra lokal (Pejabat SK Terakhir & Masa Kerja Terakhir jika kolom blm ada di cloud)
+    let extraMap = {};
+    try {
+      const extraSaved = localStorage.getItem('klikapeg_master_kgb_extra');
+      if (extraSaved) extraMap = JSON.parse(extraSaved);
+    } catch (e) {}
+
+    // 5. Map seluruh data resmi master_kgb ke struktur pegawai KlikApeg
     const mappedList = rawMasterKgb.map((mk, idx) => {
       const prof = profileMap[mk.nip] || {};
       const mkData = masaKerjaMap[mk.nip];
+      const extra = extraMap[cleanNipKgb(mk.nip)] || {};
 
       const isPppk =
         mk.nip.includes('202521') ||
@@ -170,9 +178,15 @@ export async function fetchPegawaiFromKlikCuti(forceFresh = false) {
         prof.jenis_kepegawaian === 'PPPK';
 
       const mkgTahun =
+        extra.masa_kerja_tahun ??
+        mk.masa_kerja_tahun ??
         mkData?.masa_kerja_tahun ??
         (isPppk ? (mk.tgl_kgb_terakhir?.includes('2024') ? 2 : 0) : Math.max(4, 2026 - parseInt(mk.nip.substring(8, 12), 10)));
-      const mkgBulan = mkData?.masa_kerja_bulan ?? 0;
+      const mkgBulan =
+        extra.masa_kerja_bulan ??
+        mk.masa_kerja_bulan ??
+        mkData?.masa_kerja_bulan ??
+        0;
 
       const gajiLama = hitungGajiPokok(mk.golongan, mkgTahun);
       const gajiBaru = hitungGajiPokok(mk.golongan, mkgTahun + 2);
@@ -188,6 +202,7 @@ export async function fetchPegawaiFromKlikCuti(forceFresh = false) {
         tmtKgbTerakhir: mk.tgl_kgb_terakhir || '-',
         tmtKgbBerikutnya: mk.tgl_kgb_berikutnya || '-',
         noSkTerakhir: mk.no_sk_terakhir || '-',
+        pejabatSkTerakhir: extra.pejabat_sk_terakhir || mk.pejabat_sk_terakhir || 'Ketua Pengadilan Agama Lumajang',
         keteranganKgb: mk.keterangan || (isPppk ? 'KGB PPPK 2 Tahun Sekali (PermenPAN-RB No. 7/2023)' : 'KGB PNS 2 Tahun Sekali'),
         hasMasterKgb: true,
         mkgTahun,
@@ -282,6 +297,30 @@ export async function fetchMasterKgbFromKlikCuti() {
 // Sinkron dengan tabel "master_kgb" di Supabase (Format Standar DD-MM-YYYY)
 // ============================================================================
 const MASTER_KGB_RAW_KEY = 'klikapeg_master_kgb_raw';
+const MASTER_KGB_EXTRA_KEY = 'klikapeg_master_kgb_extra';
+
+function getMasterKgbExtraMap() {
+  try {
+    const saved = localStorage.getItem(MASTER_KGB_EXTRA_KEY);
+    return saved ? JSON.parse(saved) : {};
+  } catch (e) {
+    return {};
+  }
+}
+
+function saveMasterKgbExtraEntry(nip, data) {
+  const clean = cleanNipKgb(nip);
+  if (!clean) return;
+  try {
+    const map = getMasterKgbExtraMap();
+    map[clean] = {
+      pejabat_sk_terakhir: data.pejabat_sk_terakhir || 'Ketua Pengadilan Agama Lumajang',
+      masa_kerja_tahun: Number(data.masa_kerja_tahun ?? 0),
+      masa_kerja_bulan: Number(data.masa_kerja_bulan ?? 0)
+    };
+    localStorage.setItem(MASTER_KGB_EXTRA_KEY, JSON.stringify(map));
+  } catch (e) { }
+}
 
 export function cleanNipKgb(val) {
   if (val === undefined || val === null || val === '') return '';
@@ -436,12 +475,16 @@ function getFallbackMasterKgbFromInitial() {
     tgl_kgb_terakhir: formatStrDateDdMmYyyy(p.tmtKgbTerakhir),
     tgl_kgb_berikutnya: formatStrDateDdMmYyyy(p.tmtKgbBerikutnya),
     no_sk_terakhir: p.noSkTerakhir || '-',
+    pejabat_sk_terakhir: p.pejabatSkTerakhir || 'Ketua Pengadilan Agama Lumajang',
+    masa_kerja_tahun: Number(p.mkgTahun ?? 0),
+    masa_kerja_bulan: Number(p.mkgBulan ?? 0),
     keterangan: p.keteranganKgb || 'KGB 2 Tahun Sekali'
   }));
 }
 
 export async function getMasterKgbList(forceFresh = false) {
   let rawList = [];
+  let masaKerjaMap = {};
   let source = 'supabase';
 
   if (forceFresh) {
@@ -464,6 +507,16 @@ export async function getMasterKgbList(forceFresh = false) {
     } else {
       throw new Error('Data master_kgb kosong');
     }
+
+    // Muat juga tabel masa_kerja untuk default masa kerja terakhir
+    try {
+      const mkRes = await fetchSupabaseRest(KLIKCUTI_CONFIG, 'masa_kerja?select=*', { timeoutMs: 6000 });
+      if (Array.isArray(mkRes)) {
+        mkRes.forEach(mk => {
+          if (mk.nip) masaKerjaMap[cleanNipKgb(mk.nip)] = mk;
+        });
+      }
+    } catch (e) { }
   } catch (err) {
     source = 'local';
     try {
@@ -480,16 +533,43 @@ export async function getMasterKgbList(forceFresh = false) {
     }
   }
 
+  const extraMap = getMasterKgbExtraMap();
+  const initialMap = {};
+  initialPegawai.forEach(p => {
+    initialMap[cleanNipKgb(p.nip)] = p;
+  });
+
   const enriched = rawList.map(item => {
+    const clean = cleanNipKgb(item.nip);
     const tglTerakhir = formatStrDateDdMmYyyy(item.tgl_kgb_terakhir);
     const nextDate = hitungKgbBerikutnya(tglTerakhir) || (item.tgl_kgb_berikutnya ? formatStrDateDdMmYyyy(item.tgl_kgb_berikutnya) : '-');
     const status_kgb = hitungStatusKgbDetail(nextDate);
+    const extra = extraMap[clean] || {};
+    const mkDb = masaKerjaMap[clean] || {};
+    const initP = initialMap[clean] || {};
+
+    const defaultMkgTahun =
+      extra.masa_kerja_tahun ??
+      item.masa_kerja_tahun ??
+      mkDb.masa_kerja_tahun ??
+      initP.mkgTahun ??
+      0;
+    const defaultMkgBulan =
+      extra.masa_kerja_bulan ??
+      item.masa_kerja_bulan ??
+      mkDb.masa_kerja_bulan ??
+      initP.mkgBulan ??
+      0;
+
     return {
       ...item,
-      nip: cleanNipKgb(item.nip),
+      nip: clean,
       tgl_kgb_terakhir: tglTerakhir,
       tgl_kgb_berikutnya: nextDate,
       no_sk_terakhir: item.no_sk_terakhir || '-',
+      pejabat_sk_terakhir: extra.pejabat_sk_terakhir || item.pejabat_sk_terakhir || initP.pejabatSkTerakhir || 'Ketua Pengadilan Agama Lumajang',
+      masa_kerja_tahun: Number(defaultMkgTahun || 0),
+      masa_kerja_bulan: Number(defaultMkgBulan || 0),
       keterangan: item.keterangan || '-',
       status_kgb
     };
@@ -504,7 +584,11 @@ export async function saveMasterKgbItem(data) {
     ? formatStrDateDdMmYyyy(data.tgl_kgb_berikutnya)
     : (hitungKgbBerikutnya(tglTerakhirIndo) || '-');
 
-  const item = {
+  const pejabatSkTerakhir = (data.pejabat_sk_terakhir || '').trim() || 'Ketua Pengadilan Agama Lumajang';
+  const masaKerjaTahun = Math.max(0, parseInt(data.masa_kerja_tahun, 10) || 0);
+  const masaKerjaBulan = Math.max(0, Math.min(11, parseInt(data.masa_kerja_bulan, 10) || 0));
+
+  const baseItem = {
     nip: cleanNipKgb(data.nip),
     nama_pegawai: (data.nama_pegawai || '').trim() || '-',
     jabatan: (data.jabatan || '').trim() || 'Pegawai',
@@ -516,6 +600,20 @@ export async function saveMasterKgbItem(data) {
     updated_at: new Date().toISOString()
   };
 
+  const fullItem = {
+    ...baseItem,
+    pejabat_sk_terakhir: pejabatSkTerakhir,
+    masa_kerja_tahun: masaKerjaTahun,
+    masa_kerja_bulan: masaKerjaBulan
+  };
+
+  // Simpan selalu data ekstra (Pejabat SK Terakhir & Masa Kerja Terakhir) di metadata lokal
+  saveMasterKgbExtraEntry(fullItem.nip, {
+    pejabat_sk_terakhir: pejabatSkTerakhir,
+    masa_kerja_tahun: masaKerjaTahun,
+    masa_kerja_bulan: masaKerjaBulan
+  });
+
   let savedToSupabase = false;
   let sbErrorMsg = '';
 
@@ -525,41 +623,75 @@ export async function saveMasterKgbItem(data) {
       headers: {
         'Prefer': 'resolution=merge-duplicates,return=representation'
       },
-      body: JSON.stringify(item),
+      body: JSON.stringify(fullItem),
       timeoutMs: 10000
     });
     savedToSupabase = true;
   } catch (err) {
-    if (err.message && err.message.includes('tgl_kgb_berikutnya')) {
-      try {
-        const fallbackItem = { ...item };
-        delete fallbackItem.tgl_kgb_berikutnya;
-        await fetchSupabaseRest(KLIKCUTI_CONFIG, 'master_kgb?on_conflict=nip', {
-          method: 'POST',
-          headers: {
-            'Prefer': 'resolution=merge-duplicates,return=representation'
-          },
-          body: JSON.stringify(fallbackItem),
-          timeoutMs: 10000
-        });
-        savedToSupabase = true;
-      } catch (err2) {
+    // Fallback jika kolom baru belum ada di skema tabel master_kgb Supabase
+    try {
+      const retryItem = { ...baseItem };
+      if (err.message && err.message.includes('tgl_kgb_berikutnya')) {
+        delete retryItem.tgl_kgb_berikutnya;
+      }
+      await fetchSupabaseRest(KLIKCUTI_CONFIG, 'master_kgb?on_conflict=nip', {
+        method: 'POST',
+        headers: {
+          'Prefer': 'resolution=merge-duplicates,return=representation'
+        },
+        body: JSON.stringify(retryItem),
+        timeoutMs: 10000
+      });
+      savedToSupabase = true;
+    } catch (err2) {
+      if (err2.message && err2.message.includes('tgl_kgb_berikutnya')) {
+        try {
+          const minimalItem = { ...baseItem };
+          delete minimalItem.tgl_kgb_berikutnya;
+          await fetchSupabaseRest(KLIKCUTI_CONFIG, 'master_kgb?on_conflict=nip', {
+            method: 'POST',
+            headers: {
+              'Prefer': 'resolution=merge-duplicates,return=representation'
+            },
+            body: JSON.stringify(minimalItem),
+            timeoutMs: 10000
+          });
+          savedToSupabase = true;
+        } catch (err3) {
+          sbErrorMsg = err3.message;
+        }
+      } else {
         sbErrorMsg = err2.message;
       }
-    } else {
-      sbErrorMsg = err.message;
     }
+  }
+
+  // Sinkronkan juga ke tabel masa_kerja di Supabase KlikCuti (best-effort)
+  if (savedToSupabase) {
+    try {
+      await fetchSupabaseRest(KLIKCUTI_CONFIG, 'masa_kerja?on_conflict=nip', {
+        method: 'POST',
+        headers: { 'Prefer': 'resolution=merge-duplicates' },
+        body: JSON.stringify({
+          nip: fullItem.nip,
+          nama_pegawai: fullItem.nama_pegawai,
+          masa_kerja_tahun: masaKerjaTahun,
+          masa_kerja_bulan: masaKerjaBulan
+        }),
+        timeoutMs: 6000
+      });
+    } catch (e) { }
   }
 
   // Update cache lokal agar langsung sinkron
   try {
     const cached = localStorage.getItem(MASTER_KGB_RAW_KEY);
     const list = cached ? JSON.parse(cached) : getFallbackMasterKgbFromInitial();
-    const idx = list.findIndex(r => cleanNipKgb(r.nip) === item.nip);
+    const idx = list.findIndex(r => cleanNipKgb(r.nip) === fullItem.nip);
     if (idx >= 0) {
-      list[idx] = { ...list[idx], ...item };
+      list[idx] = { ...list[idx], ...fullItem };
     } else {
-      list.unshift(item);
+      list.unshift(fullItem);
     }
     localStorage.setItem(MASTER_KGB_RAW_KEY, JSON.stringify(list));
     localStorage.removeItem(STORAGE_KEY);
@@ -569,9 +701,9 @@ export async function saveMasterKgbItem(data) {
     success: true,
     savedToSupabase,
     message: savedToSupabase
-      ? `Data KGB ${item.nama_pegawai} berhasil disimpan ke Supabase Cloud!`
-      : `Data KGB ${item.nama_pegawai} disimpan ke penyimpanan lokal (${sbErrorMsg || 'mode offline'}).`,
-    item
+      ? `Data KGB ${fullItem.nama_pegawai} berhasil disimpan ke Supabase Cloud!`
+      : `Data KGB ${fullItem.nama_pegawai} disimpan ke penyimpanan lokal (${sbErrorMsg || 'mode offline'}).`,
+    item: fullItem
   };
 }
 
@@ -600,6 +732,11 @@ export async function deleteMasterKgbItem(nip) {
     const filtered = list.filter(r => cleanNipKgb(r.nip) !== clean);
     localStorage.setItem(MASTER_KGB_RAW_KEY, JSON.stringify(filtered));
     localStorage.removeItem(STORAGE_KEY);
+    const extraMap = getMasterKgbExtraMap();
+    if (extraMap[clean]) {
+      delete extraMap[clean];
+      localStorage.setItem(MASTER_KGB_EXTRA_KEY, JSON.stringify(extraMap));
+    }
   } catch (e) { }
 
   return {

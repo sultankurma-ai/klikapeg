@@ -42,6 +42,9 @@ export default function MasterKgbView({
     tgl_kgb_terakhir: '',
     tgl_kgb_berikutnya: '',
     no_sk_terakhir: '',
+    pejabat_sk_terakhir: 'Ketua Pengadilan Agama Lumajang',
+    masa_kerja_tahun: 0,
+    masa_kerja_bulan: 0,
     keterangan: 'KGB PNS 2 Tahun Sekali'
   });
 
@@ -98,7 +101,8 @@ export default function MasterKgbView({
           (item.nip || '').toLowerCase().includes(q) ||
           (item.jabatan || '').toLowerCase().includes(q) ||
           (item.golongan || '').toLowerCase().includes(q) ||
-          (item.no_sk_terakhir || '').toLowerCase().includes(q);
+          (item.no_sk_terakhir || '').toLowerCase().includes(q) ||
+          (item.pejabat_sk_terakhir || '').toLowerCase().includes(q);
         if (!match) return false;
       }
 
@@ -122,6 +126,9 @@ export default function MasterKgbView({
       tgl_kgb_terakhir: '',
       tgl_kgb_berikutnya: '',
       no_sk_terakhir: '',
+      pejabat_sk_terakhir: 'Ketua Pengadilan Agama Lumajang',
+      masa_kerja_tahun: 0,
+      masa_kerja_bulan: 0,
       keterangan: 'KGB PNS 2 Tahun Sekali'
     });
     setIsModalOpen(true);
@@ -132,6 +139,10 @@ export default function MasterKgbView({
     setModalMode('edit');
     const tglTerakhir = formatStrDateDdMmYyyy(item.tgl_kgb_terakhir);
     const tglBerikutnya = hitungKgbBerikutnya(tglTerakhir) || item.tgl_kgb_berikutnya || '';
+    const matchedPeg = pegawaiList.find(p => cleanNipKgb(p.nip) === cleanNipKgb(item.nip));
+    const mkgTh = item.masa_kerja_tahun ?? matchedPeg?.mkgTahun ?? 0;
+    const mkgBl = item.masa_kerja_bulan ?? matchedPeg?.mkgBulan ?? 0;
+
     setFormData({
       nip: item.nip || '',
       nama_pegawai: item.nama_pegawai || '',
@@ -140,6 +151,9 @@ export default function MasterKgbView({
       tgl_kgb_terakhir: tglTerakhir === '-' ? '' : tglTerakhir,
       tgl_kgb_berikutnya: tglBerikutnya === '-' ? '' : tglBerikutnya,
       no_sk_terakhir: item.no_sk_terakhir === '-' ? '' : (item.no_sk_terakhir || ''),
+      pejabat_sk_terakhir: item.pejabat_sk_terakhir || matchedPeg?.pejabatSkTerakhir || 'Ketua Pengadilan Agama Lumajang',
+      masa_kerja_tahun: Number(mkgTh || 0),
+      masa_kerja_bulan: Number(mkgBl || 0),
       keterangan: item.keterangan === '-' ? '' : (item.keterangan || '')
     });
     setIsModalOpen(true);
@@ -180,6 +194,9 @@ export default function MasterKgbView({
       tgl_kgb_terakhir: tglTerakhir,
       tgl_kgb_berikutnya: hitungKgbBerikutnya(tglTerakhir) || '',
       no_sk_terakhir: p.noSkTerakhir && p.noSkTerakhir !== '-' ? p.noSkTerakhir : '',
+      pejabat_sk_terakhir: p.pejabatSkTerakhir || 'Ketua Pengadilan Agama Lumajang',
+      masa_kerja_tahun: Number(p.mkgTahun ?? 0),
+      masa_kerja_bulan: Number(p.mkgBulan ?? 0),
       keterangan: p.keteranganKgb || (isPppk ? 'KGB PPPK 2 Tahun Sekali (PermenPAN-RB No. 7/2023)' : 'KGB PNS 2 Tahun Sekali')
     });
   };
@@ -455,13 +472,15 @@ export default function MasterKgbView({
                 <th className="py-3 px-3 whitespace-nowrap">Tgl KGB Berikutnya</th>
                 <th className="py-3 px-3">Status KGB</th>
                 <th className="py-3 px-3">No. SK Terakhir</th>
+                <th className="py-3 px-3 whitespace-nowrap">Pejabat Penerbit SK</th>
+                <th className="py-3 px-3 whitespace-nowrap">Masa Kerja Terakhir</th>
                 <th className="py-3 px-3">Keterangan</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-outline-variant/40">
               {loading ? (
                 <tr>
-                  <td colSpan="9" className="py-12 text-center text-outline">
+                  <td colSpan="11" className="py-12 text-center text-outline">
                     <span className="material-symbols-outlined text-[28px] animate-spin text-primary block mx-auto mb-2">
                       sync
                     </span>
@@ -470,7 +489,7 @@ export default function MasterKgbView({
                 </tr>
               ) : filteredData.length === 0 ? (
                 <tr>
-                  <td colSpan="9" className="py-12 text-center text-outline">
+                  <td colSpan="11" className="py-12 text-center text-outline">
                     Tidak ada data Master KGB yang sesuai filter pencarian.
                   </td>
                 </tr>
@@ -547,6 +566,12 @@ export default function MasterKgbView({
                       </td>
                       <td className="py-3 px-3 font-mono text-[11px] text-primary max-w-[200px] truncate" title={item.no_sk_terakhir}>
                         {item.no_sk_terakhir || '-'}
+                      </td>
+                      <td className="py-3 px-3 text-[11px] text-on-surface max-w-[200px] truncate" title={item.pejabat_sk_terakhir}>
+                        {item.pejabat_sk_terakhir || 'Ketua Pengadilan Agama Lumajang'}
+                      </td>
+                      <td className="py-3 px-3 font-mono text-[11px] font-bold text-primary whitespace-nowrap">
+                        {item.masa_kerja_tahun ?? 0} Th {item.masa_kerja_bulan ?? 0} Bln
                       </td>
                       <td className="py-3 px-3 text-[11px] text-outline max-w-[220px] truncate" title={item.keterangan}>
                         {item.keterangan || '-'}
@@ -740,6 +765,56 @@ export default function MasterKgbView({
                   placeholder="Contoh: W13-A8/289/KP.04.1/X/2024"
                   className="w-full px-3 py-2 rounded-xl border border-outline-variant bg-surface-container-low font-mono text-primary text-xs focus:ring-2 focus:ring-primary focus:outline-none"
                 />
+              </div>
+
+              <div>
+                <label className="block font-bold text-primary uppercase tracking-wider text-[11px] mb-1">
+                  Pejabat Penerbit SK Terakhir
+                </label>
+                <input
+                  type="text"
+                  list="pejabat-penerbit-sk-options"
+                  value={formData.pejabat_sk_terakhir}
+                  onChange={(e) => setFormData({ ...formData, pejabat_sk_terakhir: e.target.value })}
+                  placeholder="Contoh: Ketua Pengadilan Agama Lumajang"
+                  className="w-full px-3 py-2 rounded-xl border border-outline-variant bg-surface-container-low text-primary text-xs focus:ring-2 focus:ring-primary focus:outline-none"
+                />
+                <datalist id="pejabat-penerbit-sk-options">
+                  <option value="Ketua Pengadilan Agama Lumajang" />
+                  <option value="Sekretaris Mahkamah Agung RI" />
+                  <option value="Ketua Pengadilan Tinggi Agama Surabaya" />
+                  <option value="Biro Kepegawaian Mahkamah Agung RI" />
+                </datalist>
+              </div>
+
+              <div>
+                <label className="block font-bold text-primary uppercase tracking-wider text-[11px] mb-1">
+                  Masa Kerja Terakhir
+                </label>
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="relative">
+                    <input
+                      type="number"
+                      min="0"
+                      max="60"
+                      value={formData.masa_kerja_tahun}
+                      onChange={(e) => setFormData({ ...formData, masa_kerja_tahun: e.target.value })}
+                      className="w-full pl-3 pr-14 py-2 rounded-xl border border-outline-variant bg-surface-container-low font-mono font-bold text-primary text-xs focus:ring-2 focus:ring-primary focus:outline-none"
+                    />
+                    <span className="absolute right-3 top-2 text-outline font-bold text-[11px]">Tahun</span>
+                  </div>
+                  <div className="relative">
+                    <input
+                      type="number"
+                      min="0"
+                      max="11"
+                      value={formData.masa_kerja_bulan}
+                      onChange={(e) => setFormData({ ...formData, masa_kerja_bulan: e.target.value })}
+                      className="w-full pl-3 pr-14 py-2 rounded-xl border border-outline-variant bg-surface-container-low font-mono font-bold text-primary text-xs focus:ring-2 focus:ring-primary focus:outline-none"
+                    />
+                    <span className="absolute right-3 top-2 text-outline font-bold text-[11px]">Bulan</span>
+                  </div>
+                </div>
               </div>
 
               <div>
