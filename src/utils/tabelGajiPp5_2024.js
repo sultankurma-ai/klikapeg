@@ -15,5 +15,6 @@ export {
   getGajiFromTable,
   getGajiByAturan,
   getGajiPp5_2024,
+  hitungGajiSebelumDanSaatKgb,
   hitungTmtBerikutnya
 } from './aturanGaji';

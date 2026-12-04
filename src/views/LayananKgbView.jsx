@@ -173,6 +173,7 @@ export default function LayananKgbView({
   const [nomorSk, setNomorSk] = useState('453/KPA.W13-A8/KP2.1/XI/2026');
   const [tanggalSk, setTanggalSk] = useState('16-11-2026');
   const [tmtBaru, setTmtBaru] = useState(initialTmtBaru);
+  const [mkgLamaTahun, setMkgLamaTahun] = useState(initialBaseMkgTh);
   const [mkgTahun, setMkgTahun] = useState(initialNewMkgTh);
   const [mkgBulan, setMkgBulan] = useState(initialBaseMkgBl);
   const [gajiLama, setGajiLama] = useState(initialGajiLama);
@@ -182,8 +183,7 @@ export default function LayananKgbView({
   // Efek sinkronisasi otomatis saat aturan gaji aktif diubah di Menu Dasar Gaji
   useEffect(() => {
     if (selectedPegawai && !isPppkPegawai(selectedPegawai)) {
-      const baseTh = Math.max(0, Number(mkgTahun) - 2);
-      setGajiLama(getGajiByAturan(activeAturanGajiId, selectedPegawai.golongan, baseTh));
+      setGajiLama(getGajiByAturan(activeAturanGajiId, selectedPegawai.golongan, Number(mkgLamaTahun)));
       setGajiBaru(getGajiByAturan(activeAturanGajiId, selectedPegawai.golongan, Number(mkgTahun)));
     }
   }, [activeAturanGajiId]);
@@ -246,11 +246,11 @@ export default function LayananKgbView({
   // Inisialisasi default record SK Terakhir untuk pegawai terpilih jika belum pernah disimpan di localStorage
   useEffect(() => {
     if (selectedPegawai) {
+      const baseTh = Math.max(0, Number(selectedPegawai.mkgTahun ?? 0));
+      const baseBl = Number(selectedPegawai.mkgBulan ?? 0);
+      const autoSalary = getGajiByAturan(activeAturanGajiId, selectedPegawai.golongan, baseTh);
       const existing = skTerakhirRecords.filter(r => r.nip === selectedPegawai.nip);
       if (existing.length === 0) {
-        const baseTh = Math.max(0, Number(selectedPegawai.mkgTahun ?? 2) - 2);
-        const baseBl = Number(selectedPegawai.mkgBulan ?? 0);
-        const autoSalary = getGajiByAturan(activeAturanGajiId, selectedPegawai.golongan, baseTh);
         const defaultSk = {
           id: 'SK-INIT-' + selectedPegawai.nip + '-' + Date.now(),
           nip: selectedPegawai.nip,
@@ -263,7 +263,8 @@ export default function LayananKgbView({
           gajiPokok: autoSalary || 3824500,
           mkgTahun: baseTh,
           mkgBulan: baseBl,
-          keterangan: 'SK Terakhir Terdaftar di Sistem'
+          keterangan: 'SK Terakhir Terdaftar di Sistem',
+          isEdited: false
         };
         const updated = [defaultSk, ...skTerakhirRecords];
         setSkTerakhirRecords(updated);
@@ -271,33 +272,73 @@ export default function LayananKgbView({
           localStorage.setItem('klikapeg_sk_terakhir_records', JSON.stringify(updated));
         } catch (e) { }
         setActiveSkId(defaultSk.id);
-      } else if (!activeSkId || !existing.some(s => s.id === activeSkId)) {
-        setActiveSkId(existing[0].id);
+      } else {
+        // Perbarui SK-INIT otomatis yang belum diedit manual agar mengikuti PP 5/2024 dan masa kerja terbaru
+        const needsSync = existing.some(
+          s => String(s.id).startsWith('SK-INIT-') && !s.isEdited && (s.mkgTahun !== baseTh || s.gajiPokok !== autoSalary)
+        );
+        if (needsSync) {
+          const updated = skTerakhirRecords.map(s => {
+            if (s.nip === selectedPegawai.nip && String(s.id).startsWith('SK-INIT-') && !s.isEdited) {
+              return {
+                ...s,
+                mkgTahun: baseTh,
+                mkgBulan: baseBl,
+                gajiPokok: autoSalary || s.gajiPokok,
+                pejabatPenetap: selectedPegawai.pejabatSkTerakhir || s.pejabatPenetap
+              };
+            }
+            return s;
+          });
+          setSkTerakhirRecords(updated);
+          try {
+            localStorage.setItem('klikapeg_sk_terakhir_records', JSON.stringify(updated));
+          } catch (e) { }
+        }
+        if (!activeSkId || !existing.some(s => s.id === activeSkId)) {
+          setActiveSkId(existing[0].id);
+        }
       }
     }
-  }, [selectedPegawai?.nip]);
+  }, [selectedPegawai?.nip, selectedPegawai?.mkgTahun, activeAturanGajiId]);
 
-  // Sinkronisasi form gaji lama saat SK aktif berganti
+  // Sinkronisasi form gaji sebelum & saat KGB ketika SK aktif berganti
   useEffect(() => {
     if (activeSk && selectedPegawai && !isPppkPegawai(selectedPegawai)) {
-      if (activeSk.gajiPokok) {
-        setGajiLama(activeSk.gajiPokok);
-      }
+      const skMkg = Number(activeSk.mkgTahun ?? selectedPegawai.mkgTahun ?? 0);
+      const newMkg = skMkg + 2;
+      setMkgLamaTahun(skMkg);
+      setMkgTahun(newMkg);
+      setGajiLama(
+        activeSk.isEdited && activeSk.gajiPokok
+          ? activeSk.gajiPokok
+          : getGajiByAturan(activeAturanGajiId, selectedPegawai.golongan, skMkg)
+      );
+      setGajiBaru(getGajiByAturan(activeAturanGajiId, selectedPegawai.golongan, newMkg));
     }
-  }, [activeSk?.id]);
+  }, [activeSk?.id, activeSk?.gajiPokok, activeSk?.mkgTahun]);
 
   // Handler CRUD SK
   const handleSelectSkRecord = (skId) => {
     setActiveSkId(skId);
     const found = currentPegawaiSkList.find(s => s.id === skId);
-    if (found) {
-      if (found.gajiPokok) setGajiLama(found.gajiPokok);
+    if (found && selectedPegawai) {
+      const skMkg = Number(found.mkgTahun ?? selectedPegawai.mkgTahun ?? 0);
+      const newMkg = skMkg + 2;
+      setMkgLamaTahun(skMkg);
+      setMkgTahun(newMkg);
+      setGajiLama(
+        found.isEdited && found.gajiPokok
+          ? found.gajiPokok
+          : getGajiByAturan(activeAturanGajiId, selectedPegawai.golongan, skMkg)
+      );
+      setGajiBaru(getGajiByAturan(activeAturanGajiId, selectedPegawai.golongan, newMkg));
     }
   };
 
   const handleOpenAddSkModal = () => {
     if (!selectedPegawai) return;
-    const baseTh = Math.max(0, Number(selectedPegawai.mkgTahun ?? 2) - 2);
+    const baseTh = Math.max(0, Number(selectedPegawai.mkgTahun ?? 0));
     const autoSalary = getGajiByAturan(activeAturanGajiId, selectedPegawai.golongan, baseTh);
     setSkModalMode('add');
     setSkFormData({
@@ -375,7 +416,8 @@ export default function LayananKgbView({
             ...skFormData,
             gajiPokok: Number(skFormData.gajiPokok || 0),
             mkgTahun: Number(skFormData.mkgTahun || 0),
-            mkgBulan: Number(skFormData.mkgBulan || 0)
+            mkgBulan: Number(skFormData.mkgBulan || 0),
+            isEdited: true
           };
         }
         return item;
@@ -446,6 +488,7 @@ export default function LayananKgbView({
             const baseTh = Number(updated.mkgTahun ?? 0);
             const baseBl = Number(updated.mkgBulan ?? 0);
             const newTh = baseTh + 2;
+            setMkgLamaTahun(baseTh);
             setMkgTahun(newTh);
             setMkgBulan(baseBl);
             setTmtBaru(updated.tmtKgbBerikutnya || '01-11-2026');
@@ -470,6 +513,7 @@ export default function LayananKgbView({
       const baseTh = Number(p.mkgTahun ?? 0);
       const baseBl = Number(p.mkgBulan ?? 0);
       const newTh = baseTh + 2;
+      setMkgLamaTahun(baseTh);
       setMkgTahun(newTh);
       setMkgBulan(baseBl);
       setTmtBaru(p.tmtKgbBerikutnya || '01-11-2026');
@@ -478,14 +522,21 @@ export default function LayananKgbView({
     }
   };
 
-  // Handler perubahan manual MKG Baru di formulir input
+  // Handler perubahan manual MKG Sebelum KGB di formulir input
+  const handleMkgLamaChange = (newVal) => {
+    const val = Math.max(0, parseInt(newVal, 10) || 0);
+    setMkgLamaTahun(val);
+    if (selectedPegawai && !isPppkPegawai(selectedPegawai)) {
+      setGajiLama(getGajiByAturan(activeAturanGajiId, selectedPegawai.golongan, val));
+    }
+  };
+
+  // Handler perubahan manual MKG Baru (Saat KGB) di formulir input
   const handleMkgChange = (newVal) => {
     const val = Math.max(0, parseInt(newVal, 10) || 0);
     setMkgTahun(val);
     if (selectedPegawai && !isPppkPegawai(selectedPegawai)) {
-      const mkgLamaCalc = Math.max(0, val - 2);
       setGajiBaru(getGajiByAturan(activeAturanGajiId, selectedPegawai.golongan, val));
-      setGajiLama(getGajiByAturan(activeAturanGajiId, selectedPegawai.golongan, mkgLamaCalc));
     }
   };
 
@@ -508,7 +559,7 @@ export default function LayananKgbView({
       tmtBaru,
       tmtBerikutnya: hitungTmtBerikutnya(tmtBaru),
       mkgTahun: Number(mkgTahun),
-      mkgLamaTahun: currentSk ? Number(currentSk.mkgTahun) : Math.max(0, Number(mkgTahun) - 2),
+      mkgLamaTahun: Number(mkgLamaTahun),
       mkgBulan: Number(mkgBulan || 0),
       skLamaNomor: currentSk ? currentSk.nomorSk : (selectedPegawai.noSkTerakhir || 'W13-A8/289/KP.04.1/X/2024'),
       skLamaTanggal: currentSk ? currentSk.tanggalSk : '25 Oktober 2024',
@@ -1265,12 +1316,70 @@ export default function LayananKgbView({
                   </div>
                 </div>
 
-                {/* Gaji Pokok Lama & Baru */}
+                {/* Masa Kerja Sebelum KGB & Pada Saat KGB */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <label className="block font-bold text-primary uppercase tracking-wider text-[11px] mb-1.5">
-                      GAJI POKOK LAMA
+                      MASA KERJA SEBELUM KGB (MKG LAMA)
                     </label>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="number"
+                        min="0"
+                        value={mkgLamaTahun}
+                        onChange={(e) => handleMkgLamaChange(e.target.value)}
+                        className="w-24 px-3 py-2 rounded-xl border border-outline-variant bg-surface-container-low font-bold text-primary text-xs focus:ring-2 focus:ring-primary focus:outline-none"
+                      />
+                      <span className="text-outline font-semibold">Tahun {mkgBulan} Bulan</span>
+                    </div>
+                    {selectedPegawai && (
+                      <p className="text-[10px] text-outline mt-1">
+                        Dasar gaji sebelum KGB ({selectedPegawai.golongan} • MKG {mkgLamaTahun} Th)
+                      </p>
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="block font-bold text-primary uppercase tracking-wider text-[11px] mb-1.5">
+                      MASA KERJA PADA SAAT KGB (MKG BARU)
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="number"
+                        min="0"
+                        value={mkgTahun}
+                        onChange={(e) => handleMkgChange(e.target.value)}
+                        className="w-24 px-3 py-2 rounded-xl border border-emerald-300 bg-emerald-50/40 font-bold text-emerald-900 text-xs focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                      />
+                      <span className="text-outline font-semibold">Tahun {mkgBulan} Bulan</span>
+                    </div>
+                    {selectedPegawai && (
+                      <p className="text-[10px] text-emerald-800 mt-1 font-medium">
+                        Dasar gaji saat KGB ({selectedPegawai.golongan} • MKG {mkgTahun} Th)
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                {/* Gaji Pokok Sebelum KGB & Pada Saat KGB */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label className="block font-bold text-primary uppercase tracking-wider text-[11px]">
+                        GAJI SEBELUM KGB ({activeAturan.namaSingkat.toUpperCase()})
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (selectedPegawai) {
+                            setGajiLama(getGajiByAturan(activeAturanGajiId, selectedPegawai.golongan, Number(mkgLamaTahun)));
+                          }
+                        }}
+                        className="text-[10px] text-primary font-bold hover:underline cursor-pointer"
+                      >
+                        Sesuaikan PP 5/2024
+                      </button>
+                    </div>
                     <div className="relative">
                       <span className="absolute left-3.5 top-2.5 text-outline font-bold">Rp</span>
                       <input
@@ -1280,12 +1389,28 @@ export default function LayananKgbView({
                         className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-outline-variant bg-surface-container-low font-mono font-bold text-primary text-xs focus:ring-2 focus:ring-primary focus:outline-none"
                       />
                     </div>
+                    <p className="text-[10px] text-outline mt-1">
+                      Terbilang: {terbilang(Number(gajiLama))} Rupiah
+                    </p>
                   </div>
 
                   <div>
-                    <label className="block font-bold text-primary uppercase tracking-wider text-[11px] mb-1.5">
-                      GAJI POKOK BARU (OTOMATIS SESUAI {activeAturan.namaSingkat.toUpperCase()})
-                    </label>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label className="block font-bold text-primary uppercase tracking-wider text-[11px]">
+                        GAJI PADA SAAT KGB ({activeAturan.namaSingkat.toUpperCase()})
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (selectedPegawai) {
+                            setGajiBaru(getGajiByAturan(activeAturanGajiId, selectedPegawai.golongan, Number(mkgTahun)));
+                          }
+                        }}
+                        className="text-[10px] text-emerald-800 font-bold hover:underline cursor-pointer"
+                      >
+                        Sesuaikan PP 5/2024
+                      </button>
+                    </div>
                     <div className="relative">
                       <span className="absolute left-3.5 top-2.5 text-emerald-800 font-bold">Rp</span>
                       <input
@@ -1301,39 +1426,17 @@ export default function LayananKgbView({
                   </div>
                 </div>
 
-                {/* Masa Kerja Golongan (MKG) */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block font-bold text-primary uppercase tracking-wider text-[11px] mb-1.5">
-                      MASA KERJA GOLONGAN (MKG BARU)
-                    </label>
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="number"
-                        value={mkgTahun}
-                        onChange={(e) => handleMkgChange(e.target.value)}
-                        className="w-24 px-3 py-2 rounded-xl border border-outline-variant bg-surface-container-low font-bold text-primary text-xs focus:ring-2 focus:ring-primary focus:outline-none"
-                      />
-                      <span className="text-outline font-semibold">Tahun {mkgBulan} Bulan</span>
-                    </div>
-                    {selectedPegawai && (
-                      <p className="text-[10px] text-primary/80 mt-1 font-medium">
-                        Basis data KlikCuti: {selectedPegawai.mkgTahun ?? 0} Th {selectedPegawai.mkgBulan ?? 0} Bln (+2 Th KGB)
-                      </p>
-                    )}
+                {/* TMT KGB Berikutnya */}
+                <div>
+                  <label className="block font-bold text-primary uppercase tracking-wider text-[11px] mb-1.5">
+                    TMT KGB BERIKUTNYA (+2 TAHUN)
+                  </label>
+                  <div className="px-3.5 py-2.5 rounded-xl border border-outline-variant bg-surface-container-low font-mono font-bold text-primary text-xs">
+                    {hitungTmtBerikutnya(tmtBaru)}
                   </div>
-
-                  <div>
-                    <label className="block font-bold text-primary uppercase tracking-wider text-[11px] mb-1.5">
-                      TMT KGB BERIKUTNYA (+2 TAHUN)
-                    </label>
-                    <div className="px-3.5 py-2.5 rounded-xl border border-outline-variant bg-surface-container-low font-mono font-bold text-primary text-xs">
-                      {hitungTmtBerikutnya(tmtBaru)}
-                    </div>
-                    <p className="text-[10px] text-outline mt-1">
-                      Dihitung otomatis 2 tahun dari TMT Baru ({formatTanggalIndo(hitungTmtBerikutnya(tmtBaru))})
-                    </p>
-                  </div>
+                  <p className="text-[10px] text-outline mt-1">
+                    Dihitung otomatis 2 tahun dari TMT Baru ({formatTanggalIndo(hitungTmtBerikutnya(tmtBaru))})
+                  </p>
                 </div>
 
                 {/* Pejabat Penandatangan */}
@@ -1374,7 +1477,7 @@ export default function LayananKgbView({
                         tmtBaru,
                         tmtBerikutnya: hitungTmtBerikutnya(tmtBaru),
                         mkgTahun: Number(mkgTahun),
-                        mkgLamaTahun: currentSk ? Number(currentSk.mkgTahun) : Math.max(0, Number(mkgTahun) - 2),
+                        mkgLamaTahun: Number(mkgLamaTahun),
                         mkgBulan: Number(mkgBulan || 0),
                         skLamaNomor: currentSk ? currentSk.nomorSk : (selectedPegawai.noSkTerakhir || 'W13-A8/289/KP.04.1/X/2024'),
                         skLamaTanggal: currentSk ? currentSk.tanggalSk : '25 Oktober 2024',
@@ -2034,7 +2137,13 @@ export default function LayananKgbView({
                     <input
                       type="number"
                       value={skFormData.mkgTahun}
-                      onChange={(e) => setSkFormData({ ...skFormData, mkgTahun: e.target.value })}
+                      onChange={(e) => {
+                        const newMkg = e.target.value;
+                        const autoGaji = selectedPegawai
+                          ? getGajiByAturan(activeAturanGajiId, selectedPegawai.golongan, Math.max(0, parseInt(newMkg, 10) || 0))
+                          : skFormData.gajiPokok;
+                        setSkFormData({ ...skFormData, mkgTahun: newMkg, gajiPokok: autoGaji });
+                      }}
                       className="w-20 px-3 py-2 rounded-xl border border-outline-variant bg-surface-container-low font-bold text-primary text-xs focus:ring-2 focus:ring-primary focus:outline-none"
                     />
                     <span className="text-outline font-semibold">Th</span>

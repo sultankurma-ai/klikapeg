@@ -7,6 +7,8 @@ import {
   formatStrDateDdMmYyyy,
   cleanNipKgb
 } from '../services/klikcutiService';
+import { hitungGajiSebelumDanSaatKgb, getAturanById } from '../utils/aturanGaji';
+import { formatRupiah } from '../utils/formatters';
 
 const GOLONGAN_OPTIONS = [
   'IV/e', 'IV/d', 'IV/c', 'IV/b', 'IV/a',
@@ -20,8 +22,10 @@ export default function MasterKgbView({
   pegawaiList = [],
   onRefreshData,
   onSelectPegawaiForKgb,
-  onNavigate
+  onNavigate,
+  activeAturanGajiId = 'pp-5-2024'
 }) {
+  const activeAturan = getAturanById(activeAturanGajiId);
   const [dataList, setDataList] = useState([]);
   const [loading, setLoading] = useState(true);
   const [dataSource, setDataSource] = useState('supabase');
@@ -474,13 +478,15 @@ export default function MasterKgbView({
                 <th className="py-3 px-3">No. SK Terakhir</th>
                 <th className="py-3 px-3 whitespace-nowrap">Pejabat Penerbit SK</th>
                 <th className="py-3 px-3 whitespace-nowrap">Masa Kerja Terakhir</th>
+                <th className="py-3 px-3 whitespace-nowrap">Gaji Sebelum KGB</th>
+                <th className="py-3 px-3 whitespace-nowrap">Gaji Saat KGB (+2 Th)</th>
                 <th className="py-3 px-3">Keterangan</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-outline-variant/40">
               {loading ? (
                 <tr>
-                  <td colSpan="11" className="py-12 text-center text-outline">
+                  <td colSpan="13" className="py-12 text-center text-outline">
                     <span className="material-symbols-outlined text-[28px] animate-spin text-primary block mx-auto mb-2">
                       sync
                     </span>
@@ -489,13 +495,18 @@ export default function MasterKgbView({
                 </tr>
               ) : filteredData.length === 0 ? (
                 <tr>
-                  <td colSpan="11" className="py-12 text-center text-outline">
+                  <td colSpan="13" className="py-12 text-center text-outline">
                     Tidak ada data Master KGB yang sesuai filter pencarian.
                   </td>
                 </tr>
               ) : (
                 filteredData.map((item, idx) => {
                   const pppk = isPppkItem(item);
+                  const gajiCalc = hitungGajiSebelumDanSaatKgb(
+                    item.golongan,
+                    item.masa_kerja_tahun ?? 0,
+                    activeAturanGajiId
+                  );
                   return (
                     <tr key={item.nip || idx} className="hover:bg-primary/5 transition-colors">
                       <td className="py-3 px-3 text-center text-outline font-mono">{idx + 1}</td>
@@ -572,6 +583,15 @@ export default function MasterKgbView({
                       </td>
                       <td className="py-3 px-3 font-mono text-[11px] font-bold text-primary whitespace-nowrap">
                         {item.masa_kerja_tahun ?? 0} Th {item.masa_kerja_bulan ?? 0} Bln
+                      </td>
+                      <td className="py-3 px-3 font-mono text-[11px] font-semibold text-on-surface whitespace-nowrap">
+                        {formatRupiah(gajiCalc.gajiSebelumKgb)}
+                      </td>
+                      <td className="py-3 px-3 font-mono text-[11px] font-bold text-emerald-700 whitespace-nowrap">
+                        <div>{formatRupiah(gajiCalc.gajiSaatKgb)}</div>
+                        <div className="text-[9.5px] font-normal text-outline">
+                          MKG {gajiCalc.mkgSaatKgb} Th
+                        </div>
                       </td>
                       <td className="py-3 px-3 text-[11px] text-outline max-w-[220px] truncate" title={item.keterangan}>
                         {item.keterangan || '-'}
@@ -816,6 +836,46 @@ export default function MasterKgbView({
                   </div>
                 </div>
               </div>
+
+              {/* Pratinjau Otomatis Gaji Sebelum KGB & Pada Saat KGB (PP No. 5 Tahun 2024) */}
+              {(() => {
+                const modalGaji = hitungGajiSebelumDanSaatKgb(
+                  formData.golongan,
+                  formData.masa_kerja_tahun,
+                  activeAturanGajiId
+                );
+                return (
+                  <div className="p-3.5 rounded-2xl bg-emerald-50/70 border border-emerald-200 space-y-2">
+                    <div className="flex items-center justify-between text-[10.5px] font-bold text-emerald-900">
+                      <span className="flex items-center gap-1">
+                        <span className="material-symbols-outlined text-[15px]">payments</span>
+                        <span>Dasar Gaji ({activeAturan.namaSingkat})</span>
+                      </span>
+                      <span className="px-2 py-0.5 rounded bg-white border border-emerald-200 text-[9.5px] text-primary">
+                        Gol. {formData.golongan}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-3 text-[11px]">
+                      <div className="p-2.5 rounded-xl bg-white border border-outline-variant/50">
+                        <span className="text-[10px] text-outline block">
+                          Gaji Sebelum KGB (MKG {modalGaji.mkgSebelum} Th)
+                        </span>
+                        <span className="font-mono font-bold text-primary text-xs">
+                          {formatRupiah(modalGaji.gajiSebelumKgb)}
+                        </span>
+                      </div>
+                      <div className="p-2.5 rounded-xl bg-white border border-emerald-300">
+                        <span className="text-[10px] text-emerald-800 block">
+                          Gaji Saat KGB (MKG {modalGaji.mkgSaatKgb} Th)
+                        </span>
+                        <span className="font-mono font-extrabold text-emerald-800 text-xs">
+                          {formatRupiah(modalGaji.gajiSaatKgb)}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
 
               <div>
                 <label className="block font-bold text-primary uppercase tracking-wider text-[11px] mb-1">

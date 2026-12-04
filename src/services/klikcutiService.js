@@ -7,7 +7,7 @@ import { KLIKCUTI_CONFIG, fetchSupabaseRest } from './dbConfig';
 import { initialPegawai } from '../data/mockData';
 import { getGajiPp5_2024 } from '../utils/tabelGajiPp5_2024';
 
-const STORAGE_KEY = 'klikapeg_master_kgb_v2';
+const STORAGE_KEY = 'klikapeg_master_kgb_v3';
 
 export function mapGolonganToPangkat(golongan) {
   const g = String(golongan || '').trim().toUpperCase();
@@ -561,6 +561,10 @@ export async function getMasterKgbList(forceFresh = false) {
       initP.mkgBulan ??
       0;
 
+    const mkgThNum = Number(defaultMkgTahun || 0);
+    const gajiSebelumKgb = getGajiPp5_2024(item.golongan, mkgThNum);
+    const gajiSaatKgb = getGajiPp5_2024(item.golongan, mkgThNum + 2);
+
     return {
       ...item,
       nip: clean,
@@ -568,8 +572,10 @@ export async function getMasterKgbList(forceFresh = false) {
       tgl_kgb_berikutnya: nextDate,
       no_sk_terakhir: item.no_sk_terakhir || '-',
       pejabat_sk_terakhir: extra.pejabat_sk_terakhir || item.pejabat_sk_terakhir || initP.pejabatSkTerakhir || 'Ketua Pengadilan Agama Lumajang',
-      masa_kerja_tahun: Number(defaultMkgTahun || 0),
+      masa_kerja_tahun: mkgThNum,
       masa_kerja_bulan: Number(defaultMkgBulan || 0),
+      gaji_sebelum_kgb: gajiSebelumKgb,
+      gaji_saat_kgb: gajiSaatKgb,
       keterangan: item.keterangan || '-',
       status_kgb
     };

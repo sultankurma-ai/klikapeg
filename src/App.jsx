@@ -374,6 +374,7 @@ export default function App() {
               onRefreshData={() => loadDataFromKlikCuti(true)}
               onSelectPegawaiForKgb={handleSelectPegawaiForKgb}
               onNavigate={setActivePage}
+              activeAturanGajiId={activeAturanGajiId}
             />
           )}
 
