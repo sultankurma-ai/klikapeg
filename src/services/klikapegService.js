@@ -156,14 +156,37 @@ export async function fetchKlikapegData() {
 }
 
 /**
- * Simpan data riil KGB ke Supabase table "klikapeg"
+ * Normalisasi tanggal ke format YYYY-MM-DD untuk kolom DATE di Supabase/Postgres
  */
-export async function saveKgbToSupabase(kgb) {
-  const row = {
+function toPostgresDate(dateStr) {
+  if (!dateStr || typeof dateStr !== 'string') return new Date().toISOString().slice(0, 10);
+  const clean = dateStr.trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(clean)) return clean;
+  if (/^\d{2}-\d{2}-\d{4}$/.test(clean)) return clean.split('-').reverse().join('-');
+  return new Date().toISOString().slice(0, 10);
+}
+
+/**
+ * Sinkronisasi cache lokal untuk daftar KGB
+ */
+function syncLocalKgbCache(updater) {
+  try {
+    const raw = localStorage.getItem(`${STORAGE_KEY_PREFIX}kgb`);
+    const list = raw ? JSON.parse(raw) : [];
+    const next = updater(Array.isArray(list) ? list : []);
+    localStorage.setItem(`${STORAGE_KEY_PREFIX}kgb`, JSON.stringify(next));
+  } catch (e) { }
+}
+
+/**
+ * Konversi objek KGB frontend ke payload kolom tabel "klikapeg"
+ */
+function mapKgbToSupabaseRow(kgb) {
+  return {
     id: kgb.id || `KGB-${kgb.nip}-${Date.now()}`,
     jenis_layanan: 'kgb',
     nomor_dokumen: kgb.nomorSk,
-    tanggal_dokumen: kgb.tanggalSk ? kgb.tanggalSk.split('-').reverse().join('-') : new Date().toISOString().slice(0, 10),
+    tanggal_dokumen: toPostgresDate(kgb.tanggalSk),
     status: 'Diterbitkan',
     nip: kgb.nip,
     nama_pegawai: kgb.nama,
@@ -181,6 +204,14 @@ export async function saveKgbToSupabase(kgb) {
     keterangan: kgb.keterangan || 'Kenaikan Gaji Berkala PA Lumajang',
     created_by: 'Mas Khabibah Nur, S.H. (Kasubbag Kepegawaian & Ortala)'
   };
+}
+
+/**
+ * Simpan data riil KGB baru ke Supabase table "klikapeg"
+ */
+export async function saveKgbToSupabase(kgb) {
+  const row = mapKgbToSupabaseRow(kgb);
+  syncLocalKgbCache(list => [kgb, ...list.filter(item => item.id !== kgb.id)]);
 
   try {
     const res = await fetchSupabaseRest(KLIKAPEG_CONFIG, 'klikapeg', {
@@ -191,6 +222,52 @@ export async function saveKgbToSupabase(kgb) {
     return { success: true, data: res };
   } catch (err) {
     console.warn('Gagal menyimpan KGB ke Supabase KlikApeg:', err);
+    return { success: false, error: err.message };
+  }
+}
+
+/**
+ * Perbarui (Update) data arsip KGB yang sudah ada di Supabase table "klikapeg"
+ */
+export async function updateKgbInSupabase(kgb) {
+  const row = mapKgbToSupabaseRow(kgb);
+  delete row.id;
+  syncLocalKgbCache(list => list.map(item => (item.id === kgb.id ? { ...item, ...kgb } : item)));
+
+  try {
+    const res = await fetchSupabaseRest(
+      KLIKAPEG_CONFIG,
+      `klikapeg?id=eq.${encodeURIComponent(kgb.id)}`,
+      {
+        method: 'PATCH',
+        headers: { 'Prefer': 'return=representation' },
+        body: JSON.stringify(row)
+      }
+    );
+    return { success: true, data: res };
+  } catch (err) {
+    console.warn('Gagal memperbarui KGB di Supabase KlikApeg:', err);
+    return { success: false, error: err.message };
+  }
+}
+
+/**
+ * Hapus data arsip KGB dari Supabase table "klikapeg"
+ */
+export async function deleteKgbFromSupabase(kgbId) {
+  syncLocalKgbCache(list => list.filter(item => item.id !== kgbId));
+
+  try {
+    await fetchSupabaseRest(
+      KLIKAPEG_CONFIG,
+      `klikapeg?id=eq.${encodeURIComponent(kgbId)}`,
+      {
+        method: 'DELETE'
+      }
+    );
+    return { success: true };
+  } catch (err) {
+    console.warn('Gagal menghapus KGB dari Supabase KlikApeg:', err);
     return { success: false, error: err.message };
   }
 }

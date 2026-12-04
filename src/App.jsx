@@ -16,6 +16,8 @@ import { getAturanById } from './utils/aturanGaji';
 import {
   fetchKlikapegData,
   saveKgbToSupabase,
+  updateKgbInSupabase,
+  deleteKgbFromSupabase,
   saveSuratTugasToSupabase,
   saveSpdToSupabase
 } from './services/klikapegService';
@@ -265,9 +267,9 @@ export default function App() {
   };
 
   const handleSaveKgb = (newKgb) => {
-    setRiwayatKgbList([newKgb, ...riwayatKgbList]);
+    setRiwayatKgbList(prev => [newKgb, ...prev]);
     setPegawaiList(prev => prev.map(p => {
-      if (p.id === newKgb.pegawaiId) {
+      if (p.id === newKgb.pegawaiId || p.nip === newKgb.nip) {
         return {
           ...p,
           statusKgb: 'Terjadwal',
@@ -281,6 +283,29 @@ export default function App() {
     }));
     // Simpan ke Supabase KlikApeg
     saveKgbToSupabase(newKgb);
+  };
+
+  const handleUpdateKgb = (updatedKgb) => {
+    setRiwayatKgbList(prev => prev.map(item => (item.id === updatedKgb.id ? updatedKgb : item)));
+    setPegawaiList(prev => prev.map(p => {
+      if (p.id === updatedKgb.pegawaiId || p.nip === updatedKgb.nip) {
+        return {
+          ...p,
+          statusKgb: 'Terjadwal',
+          tmtKgbTerakhir: updatedKgb.tmtBaru,
+          tmtKgbBerikutnya: updatedKgb.tmtBerikutnya,
+          gajiPokokLama: updatedKgb.gajiBaru,
+          mkgTahun: updatedKgb.mkgTahun
+        };
+      }
+      return p;
+    }));
+    updateKgbInSupabase(updatedKgb);
+  };
+
+  const handleDeleteKgb = (kgbId) => {
+    setRiwayatKgbList(prev => prev.filter(item => item.id !== kgbId));
+    deleteKgbFromSupabase(kgbId);
   };
 
   const handleSaveSuratTugas = (newSt) => {
@@ -384,6 +409,8 @@ export default function App() {
               selectedPegawaiFromProps={selectedPegawaiForKgb}
               riwayatKgbList={riwayatKgbList}
               onSaveKgb={handleSaveKgb}
+              onUpdateKgb={handleUpdateKgb}
+              onDeleteKgb={handleDeleteKgb}
               onNavigate={setActivePage}
               activeAturanGajiId={activeAturanGajiId}
             />

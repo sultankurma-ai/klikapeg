@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import OfficialKopSurat from '../components/OfficialKopSurat';
 import { terbilang, formatRupiah, formatTanggalIndo } from '../utils/formatters';
 import { getGajiByAturan, getAturanById, hitungTmtBerikutnya } from '../utils/aturanGaji';
@@ -72,6 +72,8 @@ export default function LayananKgbView({
   selectedPegawaiFromProps,
   riwayatKgbList,
   onSaveKgb,
+  onUpdateKgb,
+  onDeleteKgb,
   onNavigate,
   activeAturanGajiId = 'pp-5-2024'
 }) {
@@ -188,10 +190,14 @@ export default function LayananKgbView({
     }
   }, [activeAturanGajiId]);
 
-  // Modal & Toast State
+  // Modal, Edit Arsip & Toast State
   const [showPreviewModal, setShowPreviewModal] = useState(false);
   const [activeDocForPreview, setActiveDocForPreview] = useState(null);
   const [successToast, setSuccessToast] = useState('');
+  const [editingArsipItem, setEditingArsipItem] = useState(null);
+  const [deleteArsipTarget, setDeleteArsipTarget] = useState(null);
+  const formPanelRef = useRef(null);
+  const skipNextSkSyncRef = useRef(false);
 
   // Modal Catat SK Mahkamah Agung untuk PPPK
   const [showPppkModal, setShowPppkModal] = useState(false);
@@ -304,6 +310,10 @@ export default function LayananKgbView({
 
   // Sinkronisasi form gaji sebelum & saat KGB ketika SK aktif berganti
   useEffect(() => {
+    if (skipNextSkSyncRef.current) {
+      skipNextSkSyncRef.current = false;
+      return;
+    }
     if (activeSk && selectedPegawai && !isPppkPegawai(selectedPegawai)) {
       const skMkg = Number(activeSk.mkgTahun ?? selectedPegawai.mkgTahun ?? 0);
       const newMkg = skMkg + 2;
@@ -506,6 +516,7 @@ export default function LayananKgbView({
   // Handler saat memilih pegawai di daftar
   const handleSelectPegawai = (p) => {
     if (!p) return;
+    setEditingArsipItem(null);
     setSelectedPegawai(p);
 
     // Jika pegawai yang diklik adalah PNS -> isi data form pembaharuan KGB otomatis
@@ -540,14 +551,12 @@ export default function LayananKgbView({
     }
   };
 
-  // Handler Terbitkan & Cetak SK KGB PNS oleh PA Lumajang
-  const handleProsesDanTerbitkan = (e) => {
-    e.preventDefault();
-    if (!selectedPegawai || isPppkPegawai(selectedPegawai)) return;
-
+  // Helper terpusat membangun payload KGB dari state form aktif
+  const buildKgbPayload = (customId = null) => {
     const currentSk = activeSk;
-    const newKgb = {
-      id: 'KGB-' + Date.now(),
+    const baseId = customId || editingArsipItem?.id || 'KGB-' + Date.now();
+    return {
+      id: baseId,
       nomorSk,
       pegawaiId: selectedPegawai.id,
       nama: selectedPegawai.nama,
@@ -561,44 +570,153 @@ export default function LayananKgbView({
       mkgTahun: Number(mkgTahun),
       mkgLamaTahun: Number(mkgLamaTahun),
       mkgBulan: Number(mkgBulan || 0),
-      skLamaNomor: currentSk ? currentSk.nomorSk : (selectedPegawai.noSkTerakhir || 'W13-A8/289/KP.04.1/X/2024'),
-      skLamaTanggal: currentSk ? currentSk.tanggalSk : '25 Oktober 2024',
-      skLamaTmt: currentSk ? currentSk.tmtSk : (selectedPegawai.tmtKgbTerakhir || '01 Maret 2025'),
-      skLamaPejabat: currentSk ? currentSk.pejabatPenetap : 'Ketua Pengadilan Agama Lumajang',
+      skLamaNomor: currentSk ? currentSk.nomorSk : (editingArsipItem?.skLamaNomor || selectedPegawai.noSkTerakhir || 'W13-A8/289/KP.04.1/X/2024'),
+      skLamaTanggal: currentSk ? currentSk.tanggalSk : (editingArsipItem?.skLamaTanggal || '25 Oktober 2024'),
+      skLamaTmt: currentSk ? currentSk.tmtSk : (editingArsipItem?.skLamaTmt || selectedPegawai.tmtKgbTerakhir || '01 Maret 2025'),
+      skLamaPejabat: currentSk ? currentSk.pejabatPenetap : (editingArsipItem?.skLamaPejabat || 'Ketua Pengadilan Agama Lumajang'),
       tanggalSk,
       penandatangan,
       dasarHukumSk: activeAturan.dasarHukumSk,
       aturanGajiId: activeAturanGajiId,
       aturanGajiNama: activeAturan.namaSingkat
     };
+  };
 
-    // Otomatis catat SK KGB yang baru diterbitkan ini sebagai riwayat SK berikutnya
+  // Catat SK yang diterbitkan ke riwayat SK lokal pegawai jika belum ada
+  const recordNewSkToHistory = (kgbPayload) => {
+    const alreadyExists = skTerakhirRecords.some(
+      s => s.nip === selectedPegawai.nip && s.nomorSk === kgbPayload.nomorSk && s.tmtSk === kgbPayload.tmtBaru
+    );
+    if (alreadyExists) return;
+
     const newSkHistoryItem = {
       id: 'SK-' + Date.now(),
       nip: selectedPegawai.nip,
       pegawaiNama: selectedPegawai.nama,
       jenisSk: 'Kenaikan Gaji Berkala (KGB)',
-      nomorSk: newKgb.nomorSk,
-      tanggalSk: newKgb.tanggalSk,
-      tmtSk: newKgb.tmtBaru,
-      pejabatPenetap: newKgb.penandatangan?.includes('S.Ag')
+      nomorSk: kgbPayload.nomorSk,
+      tanggalSk: kgbPayload.tanggalSk,
+      tmtSk: kgbPayload.tmtBaru,
+      pejabatPenetap: kgbPayload.penandatangan?.includes('S.Ag')
         ? 'Ketua Pengadilan Agama Lumajang'
         : 'Wakil Ketua Pengadilan Agama Lumajang',
-      gajiPokok: Number(newKgb.gajiBaru),
-      mkgTahun: Number(newKgb.mkgTahun),
-      mkgBulan: Number(newKgb.mkgBulan || 0),
-      keterangan: `Diterbitkan PA Lumajang (${newKgb.tanggalSk})`
+      gajiPokok: Number(kgbPayload.gajiBaru),
+      mkgTahun: Number(kgbPayload.mkgTahun),
+      mkgBulan: Number(kgbPayload.mkgBulan || 0),
+      keterangan: `Diterbitkan PA Lumajang (${kgbPayload.tanggalSk})`
     };
     const updatedWithNewKgb = [newSkHistoryItem, ...skTerakhirRecords];
     setSkTerakhirRecords(updatedWithNewKgb);
     try {
       localStorage.setItem('klikapeg_sk_terakhir_records', JSON.stringify(updatedWithNewKgb));
     } catch (err) { }
+  };
 
-    onSaveKgb(newKgb);
-    setActiveDocForPreview(newKgb);
+  // Mulai edit arsip KGB dari tabel Arsip & Riwayat KGB
+  const handleStartEditArsip = (arsipItem) => {
+    if (!arsipItem) return;
+    const matchedPegawai =
+      pnsList.find(p => p.nip === arsipItem.nip || p.id === arsipItem.pegawaiId) ||
+      pegawaiList.find(p => p.nip === arsipItem.nip || p.id === arsipItem.pegawaiId);
+
+    setActiveDaftarTab('PNS');
+    skipNextSkSyncRef.current = true;
+    setEditingArsipItem(arsipItem);
+
+    if (matchedPegawai) {
+      setSelectedPegawai(matchedPegawai);
+    }
+
+    const mkgBaruVal = Number(arsipItem.mkgTahun ?? matchedPegawai?.mkgTahun ?? 0);
+    const mkgLamaVal =
+      arsipItem.mkgLamaTahun !== undefined
+        ? Number(arsipItem.mkgLamaTahun)
+        : Math.max(0, mkgBaruVal - 2);
+
+    setNomorSk(arsipItem.nomorSk || '');
+    setTanggalSk(arsipItem.tanggalSk || '');
+    setTmtBaru(arsipItem.tmtBaru || '');
+    setMkgLamaTahun(mkgLamaVal);
+    setMkgTahun(mkgBaruVal);
+    setMkgBulan(Number(arsipItem.mkgBulan ?? matchedPegawai?.mkgBulan ?? 0));
+    setGajiLama(Number(arsipItem.gajiLama || 0));
+    setGajiBaru(Number(arsipItem.gajiBaru || 0));
+    if (arsipItem.penandatangan) {
+      setPenandatangan(
+        arsipItem.penandatangan.includes('Samsul') || arsipItem.penandatangan.includes('Wakil')
+          ? 'SAMSUL BAHRI (Wakil Ketua Pengadilan Agama Lumajang)'
+          : 'FATKUR ROSYAD (Ketua Pengadilan Agama Lumajang)'
+      );
+    }
+
+    // Pilih SK lama yang cocok bila tersedia
+    if (arsipItem.skLamaNomor && matchedPegawai) {
+      const matchingSk = skTerakhirRecords.find(
+        s => s.nip === matchedPegawai.nip && s.nomorSk === arsipItem.skLamaNomor
+      );
+      if (matchingSk) {
+        setActiveSkId(matchingSk.id);
+      }
+    }
+
+    setSuccessToast(`Mode Edit Arsip aktif untuk SK Nomor ${arsipItem.nomorSk}. Silakan perbaiki data lalu klik Simpan.`);
+    setTimeout(() => setSuccessToast(''), 4500);
+
+    setTimeout(() => {
+      formPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 80);
+  };
+
+  const handleCancelEditArsip = () => {
+    setEditingArsipItem(null);
+    if (selectedPegawai) {
+      handleSelectPegawai(selectedPegawai);
+    }
+  };
+
+  // Simpan Data / Simpan Perubahan TANPA langsung membuka modal cetak
+  const handleSimpanKgbSaja = () => {
+    if (!selectedPegawai || isPppkPegawai(selectedPegawai)) return;
+    if (!nomorSk.trim()) {
+      alert('Nomor Surat KGB wajib diisi!');
+      return;
+    }
+    if (!tanggalSk.trim()) {
+      alert('Tanggal Surat KGB wajib diisi!');
+      return;
+    }
+
+    const payload = buildKgbPayload();
+    if (editingArsipItem && onUpdateKgb) {
+      onUpdateKgb(payload);
+      setEditingArsipItem(null);
+      setSuccessToast(`Perubahan Arsip SK KGB Nomor ${payload.nomorSk} berhasil disimpan.`);
+    } else {
+      recordNewSkToHistory(payload);
+      onSaveKgb(payload);
+      setSuccessToast(`Data KGB Nomor ${payload.nomorSk} berhasil disimpan ke Arsip & Riwayat KGB.`);
+    }
+    setTimeout(() => setSuccessToast(''), 4500);
+  };
+
+  // Handler Terbitkan & Cetak SK KGB PNS (atau Simpan Perubahan & Cetak saat edit arsip)
+  const handleProsesDanTerbitkan = (e) => {
+    e.preventDefault();
+    if (!selectedPegawai || isPppkPegawai(selectedPegawai)) return;
+
+    const payload = buildKgbPayload();
+    if (editingArsipItem && onUpdateKgb) {
+      onUpdateKgb(payload);
+      setEditingArsipItem(null);
+      setSuccessToast(`Arsip SK KGB Nomor ${payload.nomorSk} berhasil diperbarui & siap dicetak.`);
+    } else {
+      recordNewSkToHistory(payload);
+      onSaveKgb(payload);
+      setSuccessToast(`Surat Pemberitahuan KGB Nomor ${payload.nomorSk} berhasil diterbitkan PA Lumajang.`);
+    }
+
+    setActiveDocForPreview(payload);
     setShowPreviewModal(true);
-    setSuccessToast(`Surat Pemberitahuan KGB Nomor ${newKgb.nomorSk} berhasil diterbitkan PA Lumajang.`);
     setTimeout(() => setSuccessToast(''), 4500);
   };
 
@@ -1055,7 +1173,35 @@ export default function LayananKgbView({
           {/* MUNCUL DATA PEMBAHARUAN KGB & PENERBITAN SK SATKER PA LUMAJANG        */}
           {/* ===================================================================== */}
           {!isSelectedPppk && selectedPegawai && (
-            <div className="bg-surface-container-lowest rounded-3xl border border-outline-variant/60 shadow-sm p-6 space-y-5 animate-fadeIn">
+            <div
+              ref={formPanelRef}
+              className={`bg-surface-container-lowest rounded-3xl border shadow-sm p-6 space-y-5 animate-fadeIn ${
+                editingArsipItem ? 'border-amber-400 ring-2 ring-amber-300/50' : 'border-outline-variant/60'
+              }`}
+            >
+              {/* Banner Mode Edit Arsip KGB */}
+              {editingArsipItem && (
+                <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-300 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                  <div className="flex items-start gap-2.5">
+                    <span className="material-symbols-outlined text-amber-700 text-[20px] mt-0.5">edit_note</span>
+                    <div>
+                      <p className="font-bold text-amber-950">
+                        Mode Perbaikan Arsip KGB: <span className="font-mono">{editingArsipItem.nomorSk}</span>
+                      </p>
+                      <p className="text-[11px] text-amber-800">
+                        Mengedit arsip atas nama <strong>{editingArsipItem.nama}</strong>. Klik <strong>Simpan Perubahan</strong> setelah memperbarui data.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleCancelEditArsip}
+                    className="self-start sm:self-center px-3 py-1.5 rounded-xl bg-white border border-amber-300 text-amber-900 font-bold text-[11px] hover:bg-amber-100 transition cursor-pointer flex-shrink-0"
+                  >
+                    Batal Edit
+                  </button>
+                </div>
+              )}
               {/* Header Box Kolom PNS */}
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-outline-variant/50">
                 <div>
@@ -1458,52 +1604,36 @@ export default function LayananKgbView({
                   </select>
                 </div>
 
-                {/* Tombol Aksi Penerbitan PNS */}
-                <div className="pt-3 border-t border-outline-variant/40 flex flex-col sm:flex-row items-center justify-end gap-3">
+                {/* Tombol Aksi Penerbitan & Penyimpanan PNS */}
+                <div className="pt-3 border-t border-outline-variant/40 flex flex-col sm:flex-row items-center justify-end gap-2.5 flex-wrap">
                   <button
                     type="button"
                     onClick={() => {
-                      const currentSk = activeSk;
-                      const tempKgb = {
-                        id: 'PREVIEW-' + Date.now(),
-                        nomorSk,
-                        pegawaiId: selectedPegawai.id,
-                        nama: selectedPegawai.nama,
-                        nip: selectedPegawai.nip,
-                        pangkatGolongan: `${selectedPegawai.pangkat} (${selectedPegawai.golongan})`,
-                        jabatan: selectedPegawai.jabatan,
-                        gajiLama: Number(gajiLama),
-                        gajiBaru: Number(gajiBaru),
-                        tmtBaru,
-                        tmtBerikutnya: hitungTmtBerikutnya(tmtBaru),
-                        mkgTahun: Number(mkgTahun),
-                        mkgLamaTahun: Number(mkgLamaTahun),
-                        mkgBulan: Number(mkgBulan || 0),
-                        skLamaNomor: currentSk ? currentSk.nomorSk : (selectedPegawai.noSkTerakhir || 'W13-A8/289/KP.04.1/X/2024'),
-                        skLamaTanggal: currentSk ? currentSk.tanggalSk : '25 Oktober 2024',
-                        skLamaTmt: currentSk ? currentSk.tmtSk : (selectedPegawai.tmtKgbTerakhir || '01 Maret 2025'),
-                        skLamaPejabat: currentSk ? currentSk.pejabatPenetap : 'Ketua Pengadilan Agama Lumajang',
-                        tanggalSk,
-                        penandatangan,
-                        dasarHukumSk: activeAturan.dasarHukumSk,
-                        aturanGajiId: activeAturanGajiId,
-                        aturanGajiNama: activeAturan.namaSingkat
-                      };
+                      const tempKgb = buildKgbPayload('PREVIEW-' + Date.now());
                       setActiveDocForPreview(tempKgb);
                       setShowPreviewModal(true);
                     }}
-                    className="w-full sm:w-auto px-4 py-2.5 rounded-xl border border-primary text-primary font-bold hover:bg-primary/5 transition-colors flex items-center justify-center gap-1.5"
+                    className="w-full sm:w-auto px-4 py-2.5 rounded-xl border border-primary text-primary font-bold hover:bg-primary/5 transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
                   >
                     <span className="material-symbols-outlined text-[18px]">visibility</span>
                     <span>Pratinjau Draft SK</span>
                   </button>
 
                   <button
+                    type="button"
+                    onClick={handleSimpanKgbSaja}
+                    className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold transition-all shadow-md flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <span className="material-symbols-outlined text-[18px]">save</span>
+                    <span>{editingArsipItem ? 'Simpan Perubahan' : 'Simpan Data KGB'}</span>
+                  </button>
+
+                  <button
                     type="submit"
-                    className="w-full sm:w-auto px-6 py-2.5 rounded-xl bg-primary text-white font-bold hover:bg-primary-container transition-all shadow-md flex items-center justify-center gap-2"
+                    className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-primary text-white font-bold hover:bg-primary-container transition-all shadow-md flex items-center justify-center gap-2 cursor-pointer"
                   >
                     <span className="material-symbols-outlined text-[18px] text-amber-300">print</span>
-                    <span>Terbitkan & Cetak SK KGB</span>
+                    <span>{editingArsipItem ? 'Simpan & Cetak SK KGB' : 'Terbitkan & Cetak SK KGB'}</span>
                   </button>
                 </div>
               </form>
@@ -1753,38 +1883,74 @@ export default function LayananKgbView({
                     </td>
                   </tr>
                 ) : (
-                  riwayatKgbList.map((item) => (
-                    <tr key={item.id} className="hover:bg-surface-container-low transition-colors">
-                      <td className="py-3 px-4 font-bold text-primary font-mono text-[11px]">
-                        {item.nomorSk}
-                      </td>
-                      <td className="py-3 px-4">
-                        <p className="font-bold text-primary">{item.nama}</p>
-                        <p className="text-[11px] text-outline font-mono">NIP. {item.nip}</p>
-                      </td>
-                      <td className="py-3 px-4 text-on-surface-variant font-medium">
-                        {item.pangkatGolongan}
-                      </td>
-                      <td className="py-3 px-4 font-bold text-primary">
-                        {item.tmtBaru}
-                      </td>
-                      <td className="py-3 px-4 font-bold text-emerald-700">
-                        {formatRupiah(item.gajiBaru)}
-                      </td>
-                      <td className="py-3 px-4 text-outline">
-                        {item.tanggalSk}
-                      </td>
-                      <td className="py-3 px-4 text-center">
-                        <button
-                          onClick={() => handleOpenExistingDoc(item)}
-                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold bg-surface-container-low text-primary hover:bg-primary hover:text-white transition-colors"
-                        >
-                          <span className="material-symbols-outlined text-[16px]">print</span>
-                          <span>Cetak Ulang</span>
-                        </button>
-                      </td>
-                    </tr>
-                  ))
+                  riwayatKgbList.map((item) => {
+                    const isBeingEdited = editingArsipItem?.id === item.id;
+                    return (
+                      <tr
+                        key={item.id}
+                        className={`transition-colors ${
+                          isBeingEdited ? 'bg-amber-50/80 ring-1 ring-inset ring-amber-300' : 'hover:bg-surface-container-low'
+                        }`}
+                      >
+                        <td className="py-3 px-4 font-bold text-primary font-mono text-[11px]">
+                          <div>{item.nomorSk}</div>
+                          {isBeingEdited && (
+                            <span className="inline-block mt-1 px-1.5 py-0.2 rounded text-[9.5px] font-bold bg-amber-200 text-amber-950">
+                              Sedang Diedit
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-3 px-4">
+                          <p className="font-bold text-primary">{item.nama}</p>
+                          <p className="text-[11px] text-outline font-mono">NIP. {item.nip}</p>
+                        </td>
+                        <td className="py-3 px-4 text-on-surface-variant font-medium">
+                          {item.pangkatGolongan}
+                        </td>
+                        <td className="py-3 px-4 font-bold text-primary">
+                          {item.tmtBaru}
+                        </td>
+                        <td className="py-3 px-4 font-bold text-emerald-700">
+                          {formatRupiah(item.gajiBaru)}
+                        </td>
+                        <td className="py-3 px-4 text-outline">
+                          {item.tanggalSk}
+                        </td>
+                        <td className="py-3 px-4 text-center">
+                          <div className="inline-flex items-center justify-center gap-1.5 flex-wrap">
+                            <button
+                              type="button"
+                              onClick={() => handleOpenExistingDoc(item)}
+                              title="Cetak Ulang SK"
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold bg-surface-container-low text-primary hover:bg-primary hover:text-white transition-colors cursor-pointer"
+                            >
+                              <span className="material-symbols-outlined text-[15px]">print</span>
+                              <span>Cetak Ulang</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleStartEditArsip(item)}
+                              title="Edit / Perbaiki Arsip KGB"
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold bg-amber-100 text-amber-900 hover:bg-amber-200 border border-amber-300/70 transition-colors cursor-pointer"
+                            >
+                              <span className="material-symbols-outlined text-[15px]">edit</span>
+                              <span>Edit</span>
+                            </button>
+                            {onDeleteKgb && (
+                              <button
+                                type="button"
+                                onClick={() => setDeleteArsipTarget(item)}
+                                title="Hapus Arsip KGB"
+                                className="inline-flex items-center justify-center p-1.5 rounded-lg text-xs font-bold bg-red-50 text-red-600 hover:bg-red-100 border border-red-200 transition-colors cursor-pointer"
+                              >
+                                <span className="material-symbols-outlined text-[15px]">delete</span>
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
                 )}
               </tbody>
             </table>
@@ -2331,6 +2497,62 @@ export default function LayananKgbView({
                   Tutup
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* MODAL KONFIRMASI HAPUS ARSIP SK KGB                                       */}
+      {/* ========================================================================= */}
+      {deleteArsipTarget && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs p-4 flex justify-center items-center animate-fadeIn"
+          onClick={() => setDeleteArsipTarget(null)}
+        >
+          <div
+            className="bg-surface-container-lowest rounded-3xl max-w-md w-full p-6 shadow-2xl border border-red-200 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-red-100 text-red-600 flex items-center justify-center flex-shrink-0">
+                <span className="material-symbols-outlined text-[22px]">delete_forever</span>
+              </div>
+              <div>
+                <h3 className="font-display font-bold text-base text-red-800">
+                  Hapus Arsip SK KGB?
+                </h3>
+                <p className="text-xs text-outline mt-1 leading-relaxed">
+                  Arsip SK Nomor <strong className="font-mono">{deleteArsipTarget.nomorSk}</strong> atas nama{' '}
+                  <strong>{deleteArsipTarget.nama}</strong> akan dihapus dari daftar arsip.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-outline-variant/30">
+              <button
+                type="button"
+                onClick={() => setDeleteArsipTarget(null)}
+                className="px-4 py-2 rounded-xl border border-outline-variant text-xs font-semibold text-outline hover:bg-surface-container cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = deleteArsipTarget;
+                  if (editingArsipItem?.id === target.id) {
+                    setEditingArsipItem(null);
+                  }
+                  if (onDeleteKgb) onDeleteKgb(target.id);
+                  setDeleteArsipTarget(null);
+                  setSuccessToast(`Arsip SK Nomor ${target.nomorSk} berhasil dihapus.`);
+                  setTimeout(() => setSuccessToast(''), 4000);
+                }}
+                className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold shadow-sm cursor-pointer"
+              >
+                Ya, Hapus Arsip
+              </button>
             </div>
           </div>
         </div>
